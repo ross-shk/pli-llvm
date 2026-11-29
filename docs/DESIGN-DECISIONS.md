@@ -31,7 +31,7 @@ ADRs are grouped by concern below. Each ADR is immutable and cross-referenced by
 | Multitasking & tasking (TASK, EVENT, fibers, scheduler, FINISH, input broker) | 016, 181, 233, 234, 235, 236, 237, 238, 239, 298, 299, 313, 322, 324, 325, 331, 332, 356 |
 | Diagnostics & error messages | 019, 030, 266 |
 | Testing (golden tests, rule coverage, self-checking, benchmarks) | 020, 031, 262, 280, 315, 329, 330 |
-| Build tooling, driver & linking (clang driver, cmake, sysroot, in-memory link, host CRT, vendored SDK) | 042, 179, 224, 225, 226, 227, 228, 229, 232, 280, 281, 348, 349, 357, 360, 372 |
+| Build tooling, driver & linking (clang driver, cmake, sysroot, in-memory link, host CRT, vendored SDK) | 042, 179, 224, 225, 226, 227, 228, 229, 232, 280, 281, 348, 349, 357, 360, 372, 398 |
 | Optimization & codegen (folding, inlining, alias, LTO/PGO, MLIR, vectorization, memory effects) | 158, 179, 180, 212, 213, 214, 215, 216, 217, 240, 241, 242, 243, 244, 245, 246, 252, 253, 254, 257, 260, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 293, 314, 366 |
 | Extensions (IBM Enterprise PL/I, dialect, SUBSET-G) | 156, 157, 168, 169, 193, 195, 197, 199, 230, 231, 364, 387 |
 | Deprecated / renumbered ADRs (duplicate numbers, originally remote) | 192, 194, 202, 203, 204, 232, 278, 279, 259, 369, 381, 382, 383, 384 |
@@ -14868,3 +14868,30 @@ once instead of N times. rt_fiber_unsupported moves to the platform TU.
 fiber context-switch assembly; deferred to a future ADR-gated extension. Keeping
 per-target portable blobs: defeats the goal. Keeping PLI_CROSS_BITCODE opt-in:
 would leave some hosts unable to emit for all targets.
+
+## ADR-398 — Compiler platform seam under src/platform/
+
+**Context.** Host-specific compiler code lived in portable TUs: `src/memfd.cpp`
+branched on `__APPLE__`/`__linux__`/`_WIN32`; `src/main.cpp` carried the
+`pathListSeparator()` `_WIN32` branch and a `#if !defined(_WIN32)` static
+system-dir block; Windows-only stubs lived in `src/win/`. Adding a host meant
+editing portable files.
+
+**Decision.** Move host-specific compiler code behind
+`src/platform/pli_platform.h`; select exactly one host TU by
+`CMAKE_SYSTEM_NAME` (`windows/`, `posix/` for Darwin+Linux, `unsupported/`).
+Move `src/win/*.c` to `src/platform/windows/`. Portable compiler TUs contain
+no host preprocessor branches; `src/platform/` is the only place host code
+lives. The seam takes `std::string_view` and stays free of LLVM types.
+
+**Consequences.** A new host adds a folder and a CMake branch; portable TUs
+stay untouched. The seam surface is small: path-list separator, static system
+dirs, and anonymous-fd blobs for the in-process lld link. `memfd.{h,cpp}` are
+deleted. The runtime seam (`runtime/platform/`) is unchanged; this is the
+compiler-side counterpart. ADR-372's Windows blob decision still holds; only
+its file location moved.
+
+**Rejected.** Keeping `#ifdef` branches in portable TUs; per-OS folders for
+Darwin/Linux (the `posix/` family matches `runtime/platform/posix` and keeps
+the shared separator/dir logic in one file); a compile-time macro for the
+separator (a function keeps host detection out of portable TUs).

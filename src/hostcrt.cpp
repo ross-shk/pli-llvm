@@ -8,10 +8,11 @@
 #include "hostcrt.h"
 
 #include "embedded_sysroot.h"
-#include "memfd.h"
+#include "platform/pli_platform.h"
 #include "llvm/Support/FileSystem.h"
 #include <filesystem>
 #include <fstream>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -26,8 +27,8 @@ EmbeddedSysrootMem materializeEmbeddedSysrootMem() {
     return out;
   for (size_t i = 0; i < n; ++i) {
     std::string err;
-    std::string memPath = pli::createMemBlob(
-        llvm::StringRef(reinterpret_cast<const char*>(files[i].data), files[i].len), err);
+    std::string memPath = pli::platform::createMemBlob(
+        std::string_view(reinterpret_cast<const char*>(files[i].data), files[i].len), err);
     if (memPath.empty()) {
       cleanupMaterializedSysrootMem(out);
       return EmbeddedSysrootMem();
@@ -40,7 +41,7 @@ EmbeddedSysrootMem materializeEmbeddedSysrootMem() {
 
 void cleanupMaterializedSysrootMem(EmbeddedSysrootMem& m) {
   for (auto& kv : m.files)
-    pli::closeMemBlob(kv.second);
+    pli::platform::closeMemBlob(kv.second);
   m.files.clear();
   m.name.clear();
 }

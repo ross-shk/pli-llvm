@@ -56,6 +56,7 @@ cmake --build build/mlir -j
 | New data type                 | `types.h` (+ `llvmTy`, `desc`), `irgen.cpp:convert/loadSym/storeTo`                                        | `BIT(1)`       |
 | Runtime behaviour             | `runtime/pli_rt.{h,c}` + `declare` in `irgen.cpp:run`                                                      | `pli_cmp_char` |
 | Driver flag                   | `src/main.cpp` + README usage block                                                                        | `--emit-llvm`   |
+| Host-specific driver behaviour | `src/platform/pli_platform.h` + `src/platform/<host>/pli_platform.cpp`                                    | path-list separator |
 
 One statement usually means five edits: AST kind → parse → check → emit → test. Keep them in one change.
 

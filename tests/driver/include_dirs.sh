@@ -61,6 +61,15 @@ PLI_INCLUDE_PATH=tests/driver/out/inc_b \
   "$OUT.pli" -o "$OUT" || { echo "FAIL include-dirs: compile"; exit 1; }
 "$OUT" || { echo "FAIL include-dirs: run"; exit 1; }
 
+# PLI_INCLUDE_PATH is path-list separated: both dirs resolve.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*|Windows_NT*) SEP=';' ;;
+  *) SEP=':' ;;
+esac
+PLI_INCLUDE_PATH="tests/driver/out/inc_a${SEP}tests/driver/out/inc_b" \
+  $PLI "$OUT.pli" -o "$OUT.env" || { echo "FAIL include-dirs: env path"; exit 1; }
+"$OUT.env" || { echo "FAIL include-dirs: env path run"; exit 1; }
+
 # A missing file still fails the compile.
 if $PLI -I tests/driver/out/inc_a "$OUT.missing.pli" -o "$OUT.missing" 2>/dev/null; then
   echo "FAIL include-dirs: missing file compiled";

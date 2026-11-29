@@ -326,12 +326,12 @@ Search order for `%include` / `%xinclude`:
 
 1. the including file's directory,
 2. repeatable `-I` flags (first match wins),
-3. `PLI_INCLUDE_PATH` (colon-separated, like `CPATH`),
+3. `PLI_INCLUDE_PATH` (path-list separated: `;` on Windows, `:` elsewhere, like `CPATH`),
 4. `include/` / `inc/` found by walking up from the source (cwd) and from the `pli` executable,
 5. static system paths (`/usr/include`, `/usr/local/include` and their `pli` subdirs) on Linux/macOS,
 6. executable-relative `share/pli/include`.
 
-`PLI_LIB_PATH` (colon-separated, like `LIBRARY_PATH`) is searched after user `-L` and before the upward-walk and static system library dirs.
+`PLI_LIB_PATH` (path-list separated: `;` on Windows, `:` elsewhere, like `LIBRARY_PATH`) is searched after user `-L` and before the upward-walk and static system library dirs.
 
 ### Link libraries: `-L` / `-l` / `-Wl,`
 

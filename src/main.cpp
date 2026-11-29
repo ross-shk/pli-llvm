@@ -12,6 +12,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "diag.h"
@@ -33,7 +34,7 @@
 #include "embedded_runtime.h"
 #include "embedded_sysroot.h"
 #include "hostcrt.h"
-#include "memfd.h"
+#include "platform/pli_platform.h"
 #include "target.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -199,8 +200,8 @@ static void usage() {
           "  --emit-mlir (-emit-mlir) emit the pli MLIR helper module (MLIR-enabled builds only)\n"
          "\n"
          "  environment:\n"
-         "  $PLI_INCLUDE_PATH  colon-separated %INCLUDE search dirs (after -I)\n"
-         "  $PLI_LIB_PATH      colon-separated library search dirs (after -L)\n"
+         "  $PLI_INCLUDE_PATH  path-list separated %INCLUDE search dirs (after -I)\n"
+         "  $PLI_LIB_PATH      path-list separated library search dirs (after -L)\n"
          "  $PLI_SYSPARM       value returned by the SYSPARM builtin ((123))\n"
          "\n"
          "  library/include discovery:\n"
@@ -220,17 +221,6 @@ static void printVersion() {
             << " bytes, sysroot " << pli::embeddedSysrootSize() << " bytes)\n";
 }
 
-// The platform's path-list separator: ';' on Windows, ':' elsewhere (the
-// PATH convention). A hard-coded ':' splits a Windows path list into
-// fragments that name no directory.
-static char pathListSeparator() {
-#ifdef _WIN32
-  return ';';
-#else
-  return ':';
-#endif
-}
-
 static fs::path executablePath(const char* arg0) {
   fs::path p(arg0);
   if (p.has_parent_path())
@@ -240,7 +230,7 @@ static fs::path executablePath(const char* arg0) {
     return p;
   std::stringstream dirs(path);
   std::string dir;
-  const char sep = pathListSeparator();
+  const char sep = pli::platform::pathListSeparator();
   while (std::getline(dirs, dir, sep)) {
     fs::path candidate = fs::path(dir.empty() ? "." : dir) / p;
     if (fs::exists(candidate))
@@ -553,8 +543,8 @@ static bool compileOne(Preprocessor& preprocessor, const std::string& input, std
         return false;
       }
       std::string memErr;
-      std::string memPath =
-          pli::createMemBlob(llvm::StringRef(objBuf.data(), objBuf.size()), memErr);
+      std::string memPath = pli::platform::createMemBlob(
+          std::string_view(objBuf.data(), objBuf.size()), memErr);
       if (memPath.empty()) {
         std::cerr << "pli: cannot create in-memory object (" << memErr << ")\n";
         return false;
@@ -880,11 +870,8 @@ int main(int argc, char** argv) {
   // Discovered library dirs (for -L): source-root walk first, then exe walk.
   std::vector<fs::path> discoveredLibDirs = srcLibDirs;
   discoveredLibDirs.insert(discoveredLibDirs.end(), exeLibDirs.begin(), exeLibDirs.end());
-#if !defined(_WIN32)
-  // Static system paths (Linux + macOS): deduplicated against walk results.
-  const std::vector<std::string> staticIncDirs = {"/usr/include", "/usr/include/pli",
-                                                  "/usr/local/include", "/usr/local/include/pli"};
-  for (const std::string& d : staticIncDirs) {
+  // Static system paths: empty on Windows, /usr/... on Linux/macOS.
+  for (const std::string& d : pli::platform::defaultIncludeDirs()) {
     std::error_code ec;
     fs::path p = fs::weakly_canonical(d, ec);
     if (ec)
@@ -892,9 +879,7 @@ int main(int argc, char** argv) {
     if (fs::is_directory(p, ec) && seenPaths.insert(p.string()).second)
       discoveredIncDirs.push_back(p);
   }
-  const std::vector<std::string> staticLibDirs = {"/usr/lib", "/usr/lib/pli", "/usr/local/lib",
-                                                  "/usr/local/lib/pli"};
-  for (const std::string& d : staticLibDirs) {
+  for (const std::string& d : pli::platform::defaultLibDirs()) {
     std::error_code ec;
     fs::path p = fs::weakly_canonical(d, ec);
     if (ec)
@@ -902,13 +887,12 @@ int main(int argc, char** argv) {
     if (fs::is_directory(p, ec) && seenPaths.insert(p.string()).second)
       discoveredLibDirs.push_back(p);
   }
-#endif
   // PLI_LIB_PATH (path-list separated, like LIBRARY_PATH): searched after
   // user -L, before the upward-walk and static system library dirs.
   if (const char* env = std::getenv("PLI_LIB_PATH")) {
     std::stringstream ss(env);
     std::string dir;
-    while (std::getline(ss, dir, pathListSeparator()))
+    while (std::getline(ss, dir, pli::platform::pathListSeparator()))
       if (!dir.empty())
         linkArgs.push_back("-L" + dir);
   }
@@ -936,7 +920,7 @@ int main(int argc, char** argv) {
   if (const char* env = std::getenv("PLI_INCLUDE_PATH")) {
     std::stringstream ss(env);
     std::string dir;
-    while (std::getline(ss, dir, pathListSeparator()))
+    while (std::getline(ss, dir, pli::platform::pathListSeparator()))
       if (!dir.empty()) {
         preprocessor.addIncludeDir(dir);
         hasEnvPath = true;
@@ -1059,7 +1043,7 @@ int main(int argc, char** argv) {
   // Close the per-input mem fds this invocation created (never user ones).
   auto removeTempObjects = [&]() {
     for (size_t i = foreignObjs.size(); i < objs.size(); ++i)
-      pli::closeMemBlob(objs[i]);
+      pli::platform::closeMemBlob(objs[i]);
   };
   if (triple.empty())
     triple = llvm::sys::getDefaultTargetTriple();

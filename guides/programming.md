@@ -1327,7 +1327,7 @@ Centralise widths and layouts in an include:
 
 1. The including file's directory.
 2. Repeatable `-I` flags (first match wins).
-3. `PLI_INCLUDE_PATH` (colon-separated, like `CPATH`).
+3. `PLI_INCLUDE_PATH` (path-list separated: `;` on Windows, `:` elsewhere, like `CPATH`).
 4. `include/` and `inc/` found by walking up from the source and from the `pli` executable.
 5. Static system paths (`/usr/include`, `/usr/local/include`) on Linux/macOS.
 6. Executable-relative `share/pli/include`.

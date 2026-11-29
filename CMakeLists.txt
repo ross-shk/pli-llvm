@@ -36,7 +36,7 @@ find_package(LLVM REQUIRED CONFIG)
 # ZSTD_compress2, ...), so the empty INTERFACE fallbacks below only satisfy
 # configure — without real libs the link fails with undefined symbols.
 # LibXml2 is the exception: manifest merging is covered by in-tree stubs
-# (src/win/libxml2_stubs.c, added to pli sources below).
+# (src/platform/windows/libxml2_stubs.c, added to pli sources below).
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   # Drop the old dev-machine hint var (replaced by the *_ROOT vars below).
   unset(PLI_LLVM_DEPS_DIR CACHE)
@@ -75,10 +75,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   # ships no binaries, and the old import-lib stub only covered 8 of the 16
   # symbols LLVM 23 needs (besides requiring a nonexistent libxml2.dll at
   # startup). Use an empty target and provide static abort-stubs in-tree
-  # (src/win/libxml2_stubs.c, added to pli sources below) instead.
+  # (src/platform/windows/libxml2_stubs.c, added to pli sources below) instead.
   if(NOT TARGET LibXml2::LibXml2)
     add_library(LibXml2::LibXml2 INTERFACE IMPORTED)
-    message(STATUS "LibXml2: in-tree stubs (src/win/libxml2_stubs.c)")
+    message(STATUS "LibXml2: in-tree stubs (src/platform/windows/libxml2_stubs.c)")
   endif()
 endif()
 if(LLVM_PACKAGE_VERSION VERSION_LESS 23)
@@ -147,8 +147,23 @@ set(PLI_SOURCES
   src/codegen.cpp
   src/embedded_runtime.cpp
   src/hostcrt.cpp
-  src/memfd.cpp
 )
+
+# Compiler platform seam: exactly one host TU implements src/platform/pli_platform.h.
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(PLI_PLATFORM_SRC src/platform/windows/pli_platform.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(PLI_PLATFORM_SRC src/platform/posix/pli_platform.cpp)
+else()
+  set(PLI_PLATFORM_SRC src/platform/unsupported/pli_platform.cpp)
+endif()
+list(APPEND PLI_SOURCES ${PLI_PLATFORM_SRC})
+
+# Format every platform TU, not only the host-selected one.
+set(PLI_PLATFORM_ALL_SRCS
+  src/platform/windows/pli_platform.cpp
+  src/platform/posix/pli_platform.cpp
+  src/platform/unsupported/pli_platform.cpp)
 
 # P2: MLIR canary dialect sources (compiled only with PLI_ENABLE_MLIR=ON).
 # The canary is a synthetic operation that exercises the full MLIR pipeline
@@ -797,23 +812,23 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang
   endif()
   # MSVC STL helper stubs for symbols missing from VS 2022 14.39 local install
   # but expected by the prebuilt LLVM 23 Windows libraries (__std_remove_8, etc.)
-  # Compiled from src/win/stl_stubs.c as part of the build. On CI runners,
+  # Compiled from src/platform/windows/stl_stubs.c as part of the build. On CI runners,
   # libcpmt.lib also exports the __std_* helpers, causing duplicate symbols.
   # /FORCE:MULTIPLE keeps
   # the first definition (stl_stubs.c.obj comes before libcpmt.lib on the link
   # line), so the verified-compatible stubs win. libxml2_stubs.c is always
   # included (its symbols are never in libcpmt.lib).
   target_sources(pli PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/win/libxml2_stubs.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/win/stl_stubs.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/libxml2_stubs.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/stl_stubs.c)
   set_source_files_properties(
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/win/stl_stubs.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/win/libxml2_stubs.c PROPERTIES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/stl_stubs.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/libxml2_stubs.c PROPERTIES
     COMPILE_OPTIONS "-Wno-reserved-identifier;-Wno-missing-prototypes;-Wno-unsafe-buffer-usage;-Wno-unreachable-code-return;-Wno-declaration-after-statement;-Wno-unused-parameter")
   # /FORCE:MULTIPLE: allow duplicate __std_* symbols between stl_stubs.c and
   # libcpmt.lib; first definition (stubs) wins.
   target_link_options(pli PRIVATE /FORCE:MULTIPLE)
-  message(STATUS "MSVC STL helper stubs: src/win/stl_stubs.c")
+  message(STATUS "MSVC STL helper stubs: src/platform/windows/stl_stubs.c")
 endif()
 
 # Force-include lld + host target so their symbols survive static dead-stripping.
@@ -1223,8 +1238,8 @@ find_program(SCAN_BUILD_BIN NAMES scan-build scan-build-py
   set(ALL_CPP_SOURCES ${PLI_SOURCES} src/embedded_sysroot.cpp)
   set(ALL_CPP_HEADERS
     src/ast.h src/codegen.h src/diag.h src/embedded_runtime.h src/embedded_sysroot.h src/explain.h
-    src/hir.h src/irgen.h src/lexer.h src/memfd.h src/parser.h src/preprocessor.h
-    src/sema.h src/target.h src/token.h src/types.h)
+    src/hir.h src/irgen.h src/lexer.h src/parser.h src/platform/pli_platform.h
+    src/preprocessor.h src/sema.h src/target.h src/token.h src/types.h)
   if(PLI_ENABLE_MLIR)
     list(APPEND ALL_CPP_SOURCES src/mlir/PliDialect.cpp src/mlir/PliLowering.cpp)
     list(APPEND ALL_CPP_HEADERS src/mlir/PliDialect.h)
@@ -1235,7 +1250,8 @@ set(ALL_C_HEADERS
   runtime/platform/pli_rt_plat.h runtime/pli_wide128.h)
 # clang-format scope: src/ only (ADR-042: src/ is clang-format-normalized).
 # The C runtime follows its own brace-less style; clang-tidy covers C++ only.
-set(ALL_FORMAT_SOURCES ${ALL_CPP_SOURCES} ${ALL_CPP_HEADERS})
+set(ALL_FORMAT_SOURCES ${ALL_CPP_SOURCES} ${ALL_CPP_HEADERS} ${PLI_PLATFORM_ALL_SRCS})
+list(REMOVE_DUPLICATES ALL_FORMAT_SOURCES)
 
 # fmt: format all sources in place.
 add_custom_target(fmt

@@ -141,6 +141,7 @@ that passes described for MIR are present in the current compiler.
 | Component | Files | Responsibility |
 |---|---|---|
 | Driver | `src/main.cpp` | option parsing, phase sequencing, in-process codegen/link (no subprocesses, ADR-225) |
+| Platform seam | `src/platform/pli_platform.h`, `src/platform/<host>/pli_platform.cpp` | host services the driver may not name directly: path-list separator, static system dirs, anonymous-fd blobs for the in-process link (ADR-398) |
 | Diagnostics | `src/diag.{h,cpp}` | locations, severity, rule citations, caret output |
 | Preprocessor | `src/preprocessor.{h,cpp}` | `%INCLUDE`/`%XINCLUDE` and supported preprocessor directives; diagnostics for unsupported forms |
 | Lexer | `src/lexer.{h,cpp}`, `src/token.h` | rules (130)–(151); comments; composite operators; not-symbol spellings |
