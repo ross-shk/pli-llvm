@@ -53,6 +53,10 @@ jobs:
           # the static-musl -static link of pli itself; install them.
           if [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
             sudo apt-get install -y gcc-aarch64-linux-gnu
+            # Clang with --target=aarch64-linux-musl looks for crt files under
+            # /usr/lib/gcc/aarch64-linux-musl/, which doesn't exist. Symlink it
+            # to the GNU toolchain dir so clang finds crtbeginT.o etc.
+            sudo ln -sf /usr/lib/gcc/aarch64-linux-gnu /usr/lib/gcc/aarch64-linux-musl
           fi
           wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/$(. /etc/os-release && echo $VERSION_CODENAME)/ llvm-toolchain-$(. /etc/os-release && echo $VERSION_CODENAME)-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list

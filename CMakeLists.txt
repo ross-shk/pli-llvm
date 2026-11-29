@@ -592,13 +592,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   if(NOT _musl_libc)
     message(FATAL_ERROR "No musl libc.a found. Install musl-dev (provides /usr/lib/x86_64-linux-musl/libc.a) or set PLI_MUSL_ROOT.")
   endif()
-  # ARM64: on aarch64 runners the system gcc provides crtbeginT.o etc. under
-  # /usr/lib/gcc/aarch64-linux-gnu/<version>/, which clang's musl target
-  # doesn't search by default. --gcc-toolchain tells clang where to find them.
-  if(_musl_arch STREQUAL "aarch64")
-    add_compile_options(--gcc-toolchain=/usr)
-    add_link_options(--gcc-toolchain=/usr)
-  endif()
   if(PLI_MUSL_ROOT)
     target_compile_options(pli PRIVATE --target=${_musl_arch}-linux-musl --sysroot=${PLI_MUSL_ROOT})
     target_link_options(pli PRIVATE --target=${_musl_arch}-linux-musl --sysroot=${PLI_MUSL_ROOT} -static)
