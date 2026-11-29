@@ -38,7 +38,7 @@ if [ ! -e platform/darwin-runtime/arm64/pli_runtime.bc ]; then
     echo "FAIL: Darwin -c succeeded despite no Darwin blob (silent host fallback)"
     ok=0
   else
-    grep -qi "no embedded runtime" "$OUT.noarch.err" \
+    grep -qi "no embedded platform runtime" "$OUT.noarch.err" \
       || { echo "FAIL: Darwin-without-blob error not the strict diagnostic"; ok=0; }
   fi
 fi

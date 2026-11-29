@@ -1298,9 +1298,17 @@ int main(int argc, char** argv) {
       // -dead_strip, ELF --gc-sections, COFF --gc-sections) and the MachO
       // -platform_version.
       // The MinGW driver takes crt2.o's entry/subsystem instead.
+      // --gc-sections + -static fails on lld-23.1.3 ("cannot open version"),
+      // so skip dead-stripping when the user requests a static link.
+      bool staticLink = false;
+      for (const std::string& la : linkArgs)
+        if (la == "-static" || la == "-Wl,-static") { staticLink = true; break; }
       if (!isCOFF)
-        for (const std::string& f : desc.linkerFlags)
+        for (const std::string& f : desc.linkerFlags) {
+          if (staticLink && objFmt == llvm::Triple::ELF && f == "--gc-sections")
+            continue;
           argStore.push_back(f);
+        }
 
       // User-supplied link flags (-Wl, and -l).
       for (const std::string& la : linkArgs) {

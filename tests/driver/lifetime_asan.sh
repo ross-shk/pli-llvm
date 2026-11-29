@@ -80,7 +80,7 @@ cat > "$OUT.pli" <<'EOF'
  end lifetime_asan;
 EOF
 
-$PLI "$OUT.pli" -c -o "$OUT.o" || { echo "FAIL lifetime_asan: compile"; exit 1; }
+$PLI "$OUT.pli" -c -o "$OUT.o" 2>/dev/null || { echo "FAIL lifetime_asan: compile"; exit 1; }
 "$CC" $SAN_SDK -fsanitize=address "$OUT.o" -o "$OUT" 2>"$OUT.link.log" || {
    # Skip when the AddressSanitizer runtime is unavailable: the static LLVM
    # stash (ADR-224) ships no libclang_rt.asan* runtime, so the -asan link cannot
