@@ -594,11 +594,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
   # ARM64: on aarch64 runners the system gcc provides crtbeginT.o etc. under
   # /usr/lib/gcc/aarch64-linux-gnu/<version>/, which clang's musl target
-  # doesn't search by default. -B points clang at the GCC prefix so it finds
-  # the crt files for the -static link.
+  # doesn't search by default. --gcc-toolchain tells clang where to find them.
   if(_musl_arch STREQUAL "aarch64")
-    target_compile_options(pli PRIVATE -B/usr/lib/gcc)
-    target_link_options(pli PRIVATE -B/usr/lib/gcc)
+    add_compile_options(--gcc-toolchain=/usr)
+    add_link_options(--gcc-toolchain=/usr)
   endif()
   if(PLI_MUSL_ROOT)
     target_compile_options(pli PRIVATE --target=${_musl_arch}-linux-musl --sysroot=${PLI_MUSL_ROOT})
