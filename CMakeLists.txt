@@ -1114,7 +1114,9 @@ foreach(f ${_mingw_files})
   else()
     set(_src "${_mingw_dir}/${f}")
   endif()
-  if(EXISTS "${_src}")
+  # gs_stubs.o is build-generated (doesn't exist at configure time); always
+  # embed it on Windows and make the embed command depend on it.
+  if(EXISTS "${_src}" OR (f STREQUAL "gs_stubs.o" AND CMAKE_SYSTEM_NAME STREQUAL "Windows"))
     list(APPEND PLI_SYSROOT_EMBED_ARGS "${f}=${_src}")
     list(APPEND PLI_SYSROOT_ABS "${_src}")
     string(REGEX REPLACE "[^0-9A-Za-z]+" "_" _stem "${f}")
@@ -1167,6 +1169,11 @@ add_custom_command(
 add_custom_target(embedded_sysroot_inc
   DEPENDS ${CMAKE_BINARY_DIR}/embedded_sysroot.inc ${PLI_SYSROOT_GEN_CPPS})
 add_dependencies(pli embedded_sysroot_inc)
+# gs_stubs.o is build-generated on Windows; ensure it exists before the
+# sysroot embed command runs (gen_sysroot_embed.py reads it at gen time).
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  add_dependencies(embedded_sysroot_inc gs_stubs_target)
+endif()
 target_sources(pli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/embedded_sysroot.cpp
                  ${PLI_SYSROOT_GEN_CPPS})
 

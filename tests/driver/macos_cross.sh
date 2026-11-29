@@ -32,15 +32,24 @@ grep -q 'target triple = "arm64-apple-macosx15.0"' "$OUT.llarm" \
 
 # --- blob-independent: Darwin link with no Darwin blob must fail cleanly, not
 # silently fall back to the host runtime (embedding_runtime.cpp strict guard).
+# On macOS CI the host IS Darwin, so the embedded host runtime IS a Darwin
+# blob; skip this check there (cross-compilation from non-Darwin hosts is the
+# real gate).
 if [ ! -e platform/darwin-runtime/arm64/pli_runtime.bc ]; then
-  if $PLI --triple arm64-apple-macosx15.0 "$OUT.pli" -c -o "$OUT.arm64.o" \
-      2>"$OUT.noarch.err"; then
-    echo "FAIL: Darwin -c succeeded despite no Darwin blob (silent host fallback)"
-    ok=0
-  else
-    grep -qi "no embedded platform runtime" "$OUT.noarch.err" \
-      || { echo "FAIL: Darwin-without-blob error not the strict diagnostic"; ok=0; }
-  fi
+  case "$(uname -s)" in
+    Darwin)
+      echo "SKIP: host is Darwin, embedded runtime already targets Darwin" ;;
+    *)
+      if $PLI --triple arm64-apple-macosx15.0 "$OUT.pli" -c -o "$OUT.arm64.o" \
+          2>"$OUT.noarch.err"; then
+        echo "FAIL: Darwin -c succeeded despite no Darwin blob (silent host fallback)"
+        ok=0
+      else
+        grep -qi "no embedded platform runtime" "$OUT.noarch.err" \
+          || { echo "FAIL: Darwin-without-blob error not the strict diagnostic"; ok=0; }
+      fi
+      ;;
+  esac
 fi
 
 # --- blob-dependent link checks (SKIP pre-bootstrap) -------------------------
