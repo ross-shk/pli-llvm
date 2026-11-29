@@ -160,9 +160,9 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then
             printf ' smoke: proc options(main);\n   put list('"'"'ok'"'"');\n end smoke;\n' > /tmp/smoke.pli
             ./build/cmake/pli.exe /tmp/smoke.pli -o /tmp/smoke.exe && /tmp/smoke.exe
-            ./build/cmake/pli.exe version
+            ./build/cmake/pli.exe --version
           else
             printf ' smoke: proc options(main);\n   put list('"'"'ok'"'"');\n end smoke;\n' > /tmp/smoke.pli
             ./build/cmake/pli /tmp/smoke.pli -o /tmp/smoke && /tmp/smoke
-            ./build/cmake/pli version
+            ./build/cmake/pli --version
           fi
