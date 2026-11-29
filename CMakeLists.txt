@@ -595,6 +595,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   if(PLI_MUSL_ROOT)
     target_compile_options(pli PRIVATE --target=${_musl_arch}-linux-musl --sysroot=${PLI_MUSL_ROOT})
     target_link_options(pli PRIVATE --target=${_musl_arch}-linux-musl --sysroot=${PLI_MUSL_ROOT} -static)
+    # ARM64: gcc-aarch64-linux-gnu ships crtbeginT.o etc. under
+    # /usr/lib/gcc-cross/aarch64-linux-gnu/, not in the musl sysroot.
+    # --gcc-toolchain=/usr makes clang find them alongside the musl libc.
+    if(_musl_arch STREQUAL "aarch64")
+      target_compile_options(pli PRIVATE --gcc-toolchain=/usr)
+      target_link_options(pli PRIVATE --gcc-toolchain=/usr)
+    endif()
     # Propagate sysroot to runtime bitcode compilation so musl headers are found.
     set(PLI_HOST_SYSROOT_FLAG "--sysroot=${PLI_MUSL_ROOT}")
   else()
