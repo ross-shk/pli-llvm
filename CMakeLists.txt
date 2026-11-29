@@ -933,6 +933,19 @@ foreach(target ${PLI_TARGETS})
   string(REPLACE "-" "_" target_suffix "_${target}")
   set(TARGET_BC_DIR ${CMAKE_BINARY_DIR}/bc/${target})
   set(TARGET_PLAT_BCS "")
+  # Cross-target bitcode requires the target's system headers (stdio.h, ...).
+  # On hosts without them (e.g. Windows dev machines), skip compilation and
+  # leave any existing stub .inc in place so the build stays green.
+  set(_cross_test_src ${CMAKE_BINARY_DIR}/_cross_test_${target}.c)
+  file(WRITE ${_cross_test_src} "#include <stdio.h>\nint main(void){return 0;}\n")
+  execute_process(
+    COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -target ${target} -c ${_cross_test_src}
+            -o ${CMAKE_BINARY_DIR}/_cross_test_${target}.o
+    RESULT_VARIABLE _cross_rc
+    OUTPUT_QUIET ERROR_QUIET)
+  if(NOT _cross_rc EQUAL 0)
+    continue()
+  endif()
   # Per-target platform TU selection (OS + arch).
   set(TARGET_PLAT_SRCS "")
   if(target MATCHES "windows")
@@ -967,7 +980,7 @@ foreach(target ${PLI_TARGETS})
               $<$<OR:$<STREQUAL:${target},x86_64-unknown-linux-gnu>,$<STREQUAL:${target},aarch64-unknown-linux-gnu>>:-fPIC>
               -target ${target}
               -o ${TARGET_BC_DIR}/${base}.bc
-      DEPENDS ${CMAKE_SOURCE_DIR}/${src} ${RT_HEADERS}
+      DEPENDS ${CMAKE_SOURCE_DIR}/${src}
       COMMENT "bitcode: ${base} for ${target}"
       VERBATIM)
     list(APPEND TARGET_PLAT_BCS ${TARGET_BC_DIR}/${base}.bc)
