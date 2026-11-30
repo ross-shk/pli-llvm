@@ -1,3 +1,4 @@
+  /* TR (20), (22)-(25), (87)-(90) storage control — LR ch2 ch4 ch6 ch9 */
  /* SPDX-License-Identifier: Apache-2.0 */
  /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
  /* Rules (20),(22),(88),(90): library side of area_offset.pli. The

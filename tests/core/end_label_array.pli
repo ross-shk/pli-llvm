@@ -1,7 +1,8 @@
- /* SPDX-License-Identifier: Apache-2.0 */
- /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
- /* Rule (7): an END clause takes a labellist; an element of a label array
-    (AR(1):) prefixes the END and labels the group's exit. A GO TO to that
+  /* TR (6)-(7) sentencelist, end-clause, multiple closure — LR ch1 */
+  /* SPDX-License-Identifier: Apache-2.0 */
+  /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+  /* Rule (7): an END clause takes a labellist; an element of a label array
+     (AR(1):) prefixes the END and labels the group's exit. A GO TO to that
     element leaves the loop at once (TR 25.084 2.3.2.2). */
  end_label_array: procedure options(main);
     declare i fixed binary(31);

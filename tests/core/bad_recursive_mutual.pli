@@ -1,7 +1,8 @@
- /* SPDX-License-Identifier: Apache-2.0 */
- /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
- /* rule (5): each procedure in a call cycle needs
-    RECURSIVE; neither even nor odd has it. */
+  /* TR (5) procedure options (`OPTIONS`, `RECURSIVE`, `RETURNS`) — LR ch1 ch5 */
+  /* SPDX-License-Identifier: Apache-2.0 */
+  /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+  /* rule (5): each procedure in a call cycle needs
+     RECURSIVE; neither even nor odd has it. */
  badrecm: procedure options(main);
     declare r fixed bin(31);
     r = even(4);

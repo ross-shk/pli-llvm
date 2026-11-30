@@ -1,5 +1,6 @@
- /* SPDX-License-Identifier: Apache-2.0 */
- /* Copyright 2026 Ross S. - pli-llvm: 48-character-set words */
+  /* TR (2.3.3) 48-character set / operator words (NOT AND OR GT LT GE LE NG NL NE CAT PT) — LR ch1 */
+  /* SPDX-License-Identifier: Apache-2.0 */
+  /* Copyright 2026 Ross S. - pli-llvm: 48-character-set words */
  /* The word forms of the thirteen TR 25.084 §2.3.3 notation variables:
     the twelve letter sequences (NOT AND OR GT LT GE LE NG NL NE CAT PT)
     in every operator position, beside the symbol forms. */

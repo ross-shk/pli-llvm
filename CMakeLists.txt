@@ -973,7 +973,7 @@ endif()
 # polymorphic classes; compiling the driver with RTTI on makes the linker
 # demand symbols that were never emitted.
 if(DEFINED LLVM_ENABLE_RTTI AND NOT LLVM_ENABLE_RTTI)
-  if(MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  if(MSVC)
     target_compile_options(pli PRIVATE /GR-)
   else()
     target_compile_options(pli PRIVATE -fno-rtti)

@@ -1,9 +1,10 @@
- /* SPDX-License-Identifier: Apache-2.0 */
- /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
- /* Function procedures via RETURNS, and function references in
-    expressions. A recursive function (the M1 exit criterion) compiles
-    and runs. TR 25.084 rules (5) RETURNS, (34)-(38) function
-    procedures, (81) RETURN with a value, (123) function reference. */
+  /* TR (5) procedure options (`OPTIONS`, `RECURSIVE`, `RETURNS`), (34)-(38) function procedures — LR ch1 ch5 */
+  /* SPDX-License-Identifier: Apache-2.0 */
+  /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+  /* Function procedures via RETURNS, and function references in
+     expressions. A recursive function (the M1 exit criterion) compiles
+     and runs. TR 25.084 rules (5) RETURNS, (34)-(38) function
+     procedures, (81) RETURN with a value, (123) function reference. */
  func: procedure options(main);
     declare n fixed bin(31);
     declare f fixed bin(31);
