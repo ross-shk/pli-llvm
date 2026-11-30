@@ -75,6 +75,18 @@ jobs:
       - name: Set up MSVC env (Windows SDK only)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          # Pin the MSVC toolset to match local dev machines (MSVC 14.39 =
+          # VS 2022 17.9.x). MSVC STL is not ABI-stable across patch versions,
+          # so CI must match local or the hermetic stash crashes at pre-main.
+          vsVersion: 17.9
+
+      - name: Report MSVC version (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          echo "VCToolsVersion=$VCToolsVersion"
+          echo "VSINSTALLDIR=$VSINSTALLDIR"
+          echo "VCToolsInstallDir=$VCToolsInstallDir"
 
       - name: Fetch static LLVM stash (Windows)
         if: runner.os == 'Windows'

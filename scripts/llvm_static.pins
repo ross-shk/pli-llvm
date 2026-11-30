@@ -6,6 +6,14 @@
 # stashed as a tarball on the DEPS_TAG release. Normal CI and dev machines
 # never compile LLVM: they fetch the matching tarball and verify its sha256.
 #
+# IMPORTANT — MSVC ABI compatibility (Windows only): MSVC's STL is NOT ABI-stable
+# across patch versions. The stash must be built with the same MSVC as every
+# machine that links against it, or pre-main static init crashes
+# (std::recursive_mutex / mtx_do_lock null-deref, exit 0xC0000005).
+# CI pins vsVersion=17.9 (.github/workflows/llvm-deps.yml, release.yml) to match
+# local VS 2022 BuildTools (MSVC 14.39.33519). If you rebuild the stash by hand,
+# build with the same MSVC patch as the consumers, then re-pin here.
+#
 # Replacing a pin: run scripts/build_llvm_static.sh --pack, paste the printed
 # sha256 into the platform row, and commit. Never edit this by hand without a
 # matching stash upload, or fetch will hard-fail on the checksum.
