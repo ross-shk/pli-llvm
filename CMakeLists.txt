@@ -806,15 +806,27 @@ target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_runtime_bc
     /INCLUDE:pli_embedded_runtime_bc_len
     /INCLUDE:pli_embedded_rtplat_bc
-    /INCLUDE:pli_embedded_rtplat_bc_len
+    /INCLUDE:pli_embedded_rtplat_bc_len)
+if(PLI_HAVE_LINUX_X86_64_RUNTIME)
+  target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu
-    /INCLUDE:pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu_len)
+endif()
+if(PLI_HAVE_LINUX_AARCH64_RUNTIME)
+  target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu
-    /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu_len)
+endif()
+if(PLI_HAVE_WINDOWS_X86_64_RUNTIME)
+  target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu
-    /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu_len)
+endif()
+if(PLI_HAVE_WINDOWS_AARCH64_RUNTIME)
+  target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_aarch64_pc_windows_gnu
     /INCLUDE:pli_embedded_rtplat_bc_aarch64_pc_windows_gnu_len)
+endif()
   # compiler-rt builtins (clang_rt.builtins-*.lib) are referenced as bare
   # library names on Windows; make sure lld-link finds them via /LIBPATH.
   if(PLI_LLVM_STATIC_PREFIX)
