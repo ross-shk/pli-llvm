@@ -127,9 +127,10 @@ Overflow of `+ - *` on fixed types can raise the `size` condition (see [Conditio
   `7/2` is `3.5` and truncates only when assigned to a fixed integer
   (ADR-361/362); a mixed decimal/binary pair converts the decimal side to binary
   first, and `**` still goes through floating point.
-- `picture` data and picture variables are not implemented. `label` variables are
-  (ADR-192): `declare l label;` plus an indirect `goto (l)` through `addr`, a
-  label constant, or a label-array element (ADR-336).
+- `label` variables are served (ADR-192): `declare l label;` plus an indirect
+  `goto (l)` through `addr`, a label constant, or a label-array element
+  (ADR-336). `picture` data and picture variables are also served (ADR-290/291):
+  a `picture` variable formats a numeric assignment and `get edit` reads it back.
 
 > **Run the full example:** [`examples/data_types.pli`](../examples/data_types.pli) — `pli data_types.pli -o data_types && ./data_types`.
 
@@ -338,7 +339,9 @@ For `bit(1)` masks there are `any` and `all` (like Python's `any()` / `all()`).
 
 - Slices only on plain (non-based, non-defined) arrays for now.
 - Both sides of an array assignment must have the same shape.
-- Dynamic multi-axis arrays allow a dynamic *first* axis only, e.g. `a(n,4)`.
+- Dynamic arrays may now have a runtime bound on any axis (first or later),
+  evaluated at block entry; a dynamic multi-axis array lays out as a flat
+  row-major buffer of the live extents.
 
 > **Run the full example:** [`examples/arrays.pli`](../examples/arrays.pli) — `pli arrays.pli -o arrays && ./arrays`.
 
@@ -406,7 +409,8 @@ The usual `> >= = < <=` plus `^=` / `¬=` for "not equal". Complex values only s
 
 **Not yet**
 
-- `**` with complex exponents and a few edge cases are future work.
+- `**` with complex exponents is served (complex_pow.pli, ADR-182); a few
+  remaining edge cases are future work.
 
 > **Run the full example:** [`examples/operators_expressions.pli`](../examples/operators_expressions.pli) — `pli operators_expressions.pli -o ops && ./ops`.
 
@@ -1188,8 +1192,9 @@ The command-line `--no-size-checks` (and `-O2`/`-O3`, which imply it) wins over 
 
 **Not yet**
 
-- Keyed-I/O conditions, `go to` inside a unit, and `return(value)` inside a
-  handler are diagnosed. The underflow and overflow checks cover the
+- Keyed-I/O conditions are diagnosed. `go to` inside an `on`-unit to a label
+  in the same procedure (ADR-350) and `return(value)` from an establishing
+  procedure (ADR-076) are served. The underflow and overflow checks cover the
   arithmetic operators; complex arithmetic and the math built-ins are not
   instrumented. `fixedoverflow` is raised from `FIXED DECIMAL` `+ - *`; a
   decimal intermediate that wraps the 64-bit storage still takes the `size`
@@ -1336,7 +1341,10 @@ Use `-v` to list the configured paths.
 
 **Not yet**
 
-- `%do`, `%go to`, and preprocessor procedures parse but report "unsupported".
+- `%do`, `%go to`, and preprocessor procedures are now served (ADR-316):
+  `%DO [v=e1 TO e2 [BY e3]]`, `%GOTO label`/`%GO TO label`, and
+  `%PROCEDURE`/`%PROC` with `%RETURN`. Remaining gaps, if any, are logged
+  per-batch.
 
 > **Run the full example:** [`examples/preprocessor.pli`](../examples/preprocessor.pli) (with `preprocessor_defs.inc` next to it) — `pli preprocessor.pli -o pp && ./pp`.
 
@@ -1486,13 +1494,14 @@ character variable `v` — a prompt and its answer in one statement.
 `display(x) event(e)` completes the event `e` once the display (and any reply)
 finishes; `reply` and `event` may appear in either order.
 
-**Not yet**
+**Partially served**
 
-- `record`/`update`/`keyed` open options beyond `record sequential input|output|update`,
-  `read`/`write`/`rewrite`/`delete` beyond the sequential record slice,
-  `locate`/`unlock`, `ignore`/`keyto`/`key`/`nolock`/`set`/`keyfrom`/`event`,
-  and the keyed/direct organisations are diagnosed. Record I/O is fixed-size
-  binary only.
+- Sequential record `read`/`write`/`rewrite`/`delete` (update), `ignore(n)`,
+  `set(p)`, `locate(v)`, `nolock`, `unlock`, `event(ev)` are served, plus
+  `keyed`/`direct` organisations with `key`/`keyto`/`keyfrom` via a `.dat`+`.kix`
+  sidecar (`keyed_record.pli`). `locate`/`unlock`/`ignore` on keyed `char` are
+  served; other keyed forms follow the same evidence. Record I/O is fixed-size
+  binary only (FIXED 8B, FLOAT 8B, CHAR(n) nB, BIT(1) 1B).
 
 > **Run the full example:** [`examples/input_output.pli`](../examples/input_output.pli) — `pli input_output.pli -o io && ./io` (writes `io_demo.txt` in the current directory).
 
@@ -1580,6 +1589,6 @@ The default external symbol name is the lower-cased PL/I identifier (ADR-393); a
 
 ---
 
-`BIT` values of any width may be compared with `=`, `^=`, `<`, `<=`, `>`, `>=`, `¬>` and `¬<`; padding bits do not participate in the result (ADR-283/ADR-377). Converting a `BIT(n>64)` value to a number is not implemented and is diagnosed.
+`BIT` values of any width may be compared with `=`, `^=`, `<`, `<=`, `>`, `>=`, `¬>` and `¬<`; padding bits do not participate in the result (ADR-283/ADR-377). Converting a `BIT(n)` value to a number is served for `n <= 128` via i128 packing/unpacking (bit_wide_conv.pli, ADR-378); `n > 128` is diagnosed.
 
 *Next steps: [grammar coverage*](./docs/GRAMMAR-COVERAGE.md) f*or rule-by-rule status and *`tests/`* for runnable examples behind each feature.*

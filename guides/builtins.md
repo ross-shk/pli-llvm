@@ -132,7 +132,7 @@ dcl rec_ptr pointer;
 rec_ptr = addr(record.name);  /* address of a structure member */
 ```
 
-**Limitations** — `ADDR` of a cross-section `A(i, *)` is not implemented; a dynamic cross-section address is not supported.
+**Limitations** — `ADDR` of a cross-section `A(i, *)` now addresses its first element (addr_cross_section.pli); a dynamic cross-section address is not supported.
 
 ### `BYADDR(s)` → struct (marker)
 
