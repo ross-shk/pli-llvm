@@ -204,7 +204,8 @@ set(RT_PORTABLE_SRCS
   runtime/rt_storage.c runtime/rt_get.c runtime/rt_file.c
   runtime/rt_edit.c runtime/rt_task.c runtime/rt_sync.c
   runtime/rt_input.c runtime/rt_fbroker.c
-  runtime/rt_sched.c)
+  runtime/rt_sched.c
+  runtime/rt_crypto.c runtime/rt_encoding.c runtime/rt_datetime.c)
 # Platform selection by host (CMAKE_SYSTEM_NAME / CMAKE_SYSTEM_PROCESSOR).
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   set(RT_PLAT_C "runtime/platform/windows/rt_plat.c")

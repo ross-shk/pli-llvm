@@ -1,0 +1,7 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* Diagnostic: SHA2DIGEST256 with zero arguments is rejected. */
+ badsha256: procedure options(main);
+   declare d char(20);
+   d = sha2digest256();
+ end badsha256;

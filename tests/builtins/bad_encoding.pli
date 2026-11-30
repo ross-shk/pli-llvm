@@ -1,0 +1,8 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* Diagnostic: HEXENCODE with a numeric argument is rejected. */
+ badencoding: procedure options(main);
+   declare n fixed bin(31);
+   declare h char(12);
+   h = hexencode(n);
+ end badencoding;

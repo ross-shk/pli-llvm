@@ -1,0 +1,15 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* SHA2DIGEST256: raw 20-byte digest; verified via HEXENCODE round-trip
+    against the known SHA-256 of "abc" (FIPS 180-4 example). */
+ sha256_test: procedure options(main);
+   declare d char(20);
+   declare h char(40);
+   d = sha2digest256('abc');
+   h = hexencode(d);
+   if h ^= 'BA7816BF8F01CFEA414140DE5DAE2223B00361A3' then do;
+     put skip list('FAIL sha256 digest', h);
+     stop;
+   end;
+   put skip list('PASS sha256');
+ end sha256_test;

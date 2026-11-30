@@ -17372,6 +17372,83 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
     result = dst;
     return true;
   }
+  // z/OS 6.2 builtins lowered to runtime calls (rule (123)).
+  if (e->name == "SHA2DIGEST256") {
+    Val s = emitExpr(e->args[0].get());
+    Val dst = charTemp(e->ty.len);
+    b_.CreateCall(runtimeFn("pli_sha256"), {dst.ptr, dst.len, s.ptr, s.len});
+    dst.len = i64(e->ty.len);
+    result = dst;
+    return true;
+  }
+  if (e->name == "UUID4") {
+    Val dst = charTemp(e->ty.len);
+    b_.CreateCall(runtimeFn("pli_uuid4"), {dst.ptr, dst.len});
+    dst.len = i64(e->ty.len);
+    result = dst;
+    return true;
+  }
+  if (e->name == "HEXENCODE" || e->name == "HEXENCODE8") {
+    Val s = emitExpr(e->args[0].get());
+    Val dst = charTemp(e->ty.len);
+    b_.CreateCall(runtimeFn(e->name == "HEXENCODE" ? "pli_hexencode"
+                                                     : "pli_hexencode8"),
+                  {dst.ptr, dst.len, s.ptr, s.len});
+    dst.len = i64(e->ty.len);
+    result = dst;
+    return true;
+  }
+  if (e->name == "MEMUVALID8") {
+    Val s = emitExpr(e->args[0].get());
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_memuvalid8"), {s.ptr, s.len}, "valid8");
+    v.reg = b_.CreateTrunc(v.reg, b_.getInt32Ty(), "valid32");
+    result = v;
+    return true;
+  }
+  if (e->name == "ADDDAYS") {
+    Val d = emitExpr(e->args[0].get());
+    Val n = emitExpr(e->args[1].get());
+    Val dst = charTemp(e->ty.len);
+    b_.CreateCall(runtimeFn("pli_adddays"), {dst.ptr, dst.len, d.ptr, d.len, toI64(n)});
+    dst.len = i64(e->ty.len);
+    result = dst;
+    return true;
+  }
+  if (e->name == "DAYSDIFF") {
+    Val a = emitExpr(e->args[0].get());
+    Val b = emitExpr(e->args[1].get());
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_daysdiff"), {a.ptr, a.len, b.ptr, b.len},
+                          "daysdiff");
+    v.reg = b_.CreateTrunc(v.reg, b_.getInt32Ty(), "dd32");
+    result = v;
+    return true;
+  }
+  if (e->name == "ISLEAP") {
+    Val d = emitExpr(e->args[0].get());
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_isleap"), {d.ptr, d.len}, "isleap");
+    v.reg = b_.CreateTrunc(v.reg, b_.getInt1Ty(), "leap1");
+    result = v;
+    return true;
+  }
+  if (e->name == "LASTDAY") {
+    Val d = emitExpr(e->args[0].get());
+    Val dst = charTemp(e->ty.len);
+    b_.CreateCall(runtimeFn("pli_lastday"), {dst.ptr, dst.len, d.ptr, d.len});
+    dst.len = i64(e->ty.len);
+    result = dst;
+    return true;
+  }
+  if (e->name == "WEEKDAY") {
+    Val d = emitExpr(e->args[0].get());
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_weekday"), {d.ptr, d.len}, "weekday");
+    v.reg = b_.CreateTrunc(v.reg, b_.getInt32Ty(), "wd32");
+    result = v;
+    return true;
+  }
   if (e->name == "CENTER") {
     Val s = emitExpr(e->args[0].get());
     Val w = emitExpr(e->args[1].get());

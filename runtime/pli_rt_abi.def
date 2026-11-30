@@ -143,6 +143,18 @@ PLI_FN(pli_fixed_of_float, I64, (DOUBLE))             /* FIXED(float) */
 PLI_FN(pli_cmp_char, I32, (CPTR, I64, CPTR, I64))     /* string compare */
 PLI_FN(pli_bit_cmp, I32, (CPTR, CPTR, I64))            /* BIT(n) compare (any width) */
 
+/* z/OS 6.2 builtins: encoding, hashing, date-time. */
+PLI_FN(pli_hexencode, VOID, (PTR, I64, CPTR, I64))     /* HEXENCODE(s): dst, dstcap, src, srclen */
+PLI_FN(pli_hexencode8, VOID, (PTR, I64, CPTR, I64))    /* HEXENCODE8(s): UTF-8 */
+PLI_FN(pli_memuvalid8, I32, (CPTR, I64))               /* MEMUVALID8(s): 1 iff valid UTF-8 */
+PLI_FN(pli_sha256, VOID, (PTR, I64, CPTR, I64))        /* SHA2DIGEST256(src): CHAR(20) raw digest */
+PLI_FN(pli_uuid4, VOID, (PTR, I64))                    /* UUID4(): CHAR(16) binary UUID */
+PLI_FN(pli_adddays, VOID, (PTR, I64, CPTR, I64, I64))  /* ADDDAYS(date, datelen, days): CHAR */
+PLI_FN(pli_daysdiff, I64, (CPTR, I64, CPTR, I64))      /* DAYSDIFF(d1,d2): FIXED BIN(31) */
+PLI_FN(pli_isleap, I32, (CPTR, I64))                   /* ISLEAP(d): BIT(1) */
+PLI_FN(pli_lastday, VOID, (PTR, I64, CPTR, I64))       /* LASTDAY(date): CHAR */
+PLI_FN(pli_weekday, I32, (CPTR, I64))                  /* WEEKDAY(d): FIXED BIN(31) */
+
 PLI_FN(pli_isochar, VOID, (PTR, I64, I32, I32))       /* ISOCHAR(lo, hi): dst, dstLen, start, end */
 
 PLI_FN(pli_file_open_slot, I32, (I64))                /* FILEOPEN(f): slot -> 1 if open, 0 if closed */
