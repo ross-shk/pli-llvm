@@ -30,7 +30,7 @@ bool convRequired(const Type& src, const Type& dst) {
     return true;
   // Bit strings of differing lengths convert (pad/truncate on the right);
   // identical layouts ride through unchanged.
-  if (src.isBit() && dst.isBit() && src.len != dst.len)
+  if (src.isBit() && src.len != dst.len)
     return true;
   if ((src.k == TK::Float) != (dst.k == TK::Float))
     return true;
@@ -993,10 +993,10 @@ void printStmt(std::ostream& os, const HStmt* s, int ind) {
   case HStmt::Display:
     os << " ";
     printExpr(os, s->value.get(), ind);
-    if (s->eventRef)
+    if (s->eventRef) {
       os << " event=";
-    if (s->eventRef)
       printExpr(os, s->eventRef.get(), ind);
+    }
     break;
   case HStmt::Read:
     os << " " << (s->fileSym ? s->fileSym->name : s->name) << " into=";

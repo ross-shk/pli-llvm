@@ -3293,6 +3293,8 @@ Expr* Sema::foldInitialConstant(Expr* e, const Type& ty, SourceLoc loc) {
       return e;
     }
   }
+  if (!lit)
+    return e;
   // A FIXED target carries a scale, so an integer/decimal literal must be
   // rescaled to it: the constant is expressed with the declared scale and
   // codegen applies the declared scale (ADR-240). Scale > precision rounds to
@@ -6397,7 +6399,7 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
       d_.error(e->putIterBy->loc, "an iterative datalist step must not be zero", "(73)");
     if (e->putIterExpr && e->putIterExpr->kind == Expr::PutIter)
       d_.error(e->loc, "nested iterative datalists are not implemented in this stage", "(111)");
-    if (!e->putIterExpr->ty.isNumeric() && !e->putIterExpr->ty.isChar())
+    if (e->putIterExpr && !e->putIterExpr->ty.isNumeric() && !e->putIterExpr->ty.isChar())
       d_.error(e->loc, "an iterative datalist item must be a numeric or character expression",
                "(111)");
     // The item's type is the iterated expression's: every iteration

@@ -19,11 +19,15 @@ namespace fs = std::filesystem;
 namespace pli::platform {
 
 namespace {
-// path -> open HANDLE (as intptr_t) for blobs awaiting close.
-std::map<std::string, intptr_t>& memBlobTable() {
-  static std::map<std::string, intptr_t> table;
-  return table;
-}
+  // path -> open HANDLE (as intptr_t) for blobs awaiting close.
+  // Use pointer to avoid static initialization issues.
+  std::map<std::string, intptr_t>* memBlobTable() {
+    static std::map<std::string, intptr_t>* table = nullptr;
+    if (!table) {
+      table = new std::map<std::string, intptr_t>();
+    }
+    return table;
+  }
 } // namespace
 
 char pathListSeparator() { return ';'; }
@@ -68,16 +72,16 @@ std::string createMemBlob(std::string_view bytes, std::string& err) {
   }
   // Keep the handle open in the table; closeMemBlob closes it (triggering delete).
   std::string p(path.c_str());
-  memBlobTable()[p] = reinterpret_cast<intptr_t>(h);
-  return p;
-}
+(*memBlobTable())[p] = reinterpret_cast<intptr_t>(h);
+   return p;
+ }
 
-void closeMemBlob(const std::string& path) {
-  auto it = memBlobTable().find(path);
-  if (it == memBlobTable().end())
+ void closeMemBlob(const std::string& path) {
+  auto it = (*memBlobTable()).find(path);
+  if (it == (*memBlobTable()).end())
     return;
   intptr_t handle = it->second;
-  memBlobTable().erase(it);
+  (*memBlobTable()).erase(it);
   // Close the handle; FILE_FLAG_DELETE_ON_CLOSE deletes the file.
   HANDLE h = reinterpret_cast<HANDLE>(handle);
   if (h != INVALID_HANDLE_VALUE)

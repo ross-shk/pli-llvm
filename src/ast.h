@@ -164,8 +164,8 @@ struct DeclItem {
   // member's DeclItem still owns dynBounds/dynLbBounds; these reference them.
   struct DynMemberInfo {
     std::vector<unsigned> path;
-    Expr* ub; // runtime upper bound expr (null = constant); non-owning
-    Expr* lb; // runtime lower bound expr (null = constant); non-owning
+    Expr* ub = nullptr; // runtime upper bound expr (null = constant); non-owning
+    Expr* lb = nullptr; // runtime lower bound expr (null = constant); non-owning
   };
   std::vector<DynMemberInfo> dynMembers;
   Symbol* sym = nullptr;

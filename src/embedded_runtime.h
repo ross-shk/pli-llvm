@@ -20,8 +20,8 @@ size_t embeddedLibPLISize();
 
 // Per-target runtime blob for cross-compilation.
 struct RuntimeBlob {
-  const unsigned char* data;
-  size_t len;
+  const unsigned char* data = nullptr;
+  size_t len = 0;
   std::string target;
 };
 // Returns the single universal portable blob.

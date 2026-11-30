@@ -271,7 +271,8 @@ struct PPCondParser {
 
 bool Preprocessor::evalCondExpr(const std::string& text, const fs::path& path, int line, int col,
                                 long long& out) {
-  PPCondParser p{trim(text), 0, ppVars_, {}};
+  std::string trimmedText = trim(text);
+  PPCondParser p{trimmedText, 0, ppVars_, {}};
   out = p.parseOr();
   if (!p.error.empty()) {
     error(path, line, col, p.error);

@@ -169,7 +169,7 @@ private:
   // Dynamic array member (rule 13) runtime bound values, keyed by (structure
   // symbol, member field path), recorded once at block entry.
   struct MemberDyn {
-    Symbol* sym;
+    Symbol* sym = nullptr;
     std::vector<unsigned> path;
     bool operator==(const MemberDyn& o) const { return sym == o.sym && path == o.path; }
     struct Hash {
@@ -320,7 +320,7 @@ private:
   // is written or read under the matching lock. A program without a task
   // emits the call in place - no deferral, no lock, no cost.
   struct PendingCall {
-    llvm::Function* fn;
+    llvm::Function* fn = nullptr;
     std::vector<llvm::Value*> args;
     bool capture = false; // keep the call's result (the STRING close)
     // Code emitted after the lock is released: the GET path stores the value
@@ -1057,9 +1057,9 @@ private:
   // label array contributes an entry here; the element is initialized with the
   // statement's block address in the procedure's entry block.
   struct LabelElemInit {
-    Symbol* sym;
+    Symbol* sym = nullptr;
     std::vector<long long> subs;
-    llvm::BasicBlock* bb;
+    llvm::BasicBlock* bb = nullptr;
   };
   std::vector<LabelElemInit> labelElemInits_;
   // The block that a labelled statement starts (rule (64) or (65)), so emission

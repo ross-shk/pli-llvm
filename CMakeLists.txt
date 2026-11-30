@@ -799,6 +799,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang
       target_link_directories(pli PRIVATE "${_vc_lib_dir}")
     endif()
   endif()
+  # Force inclusion of embedded runtime symbols (otherwise lld-link drops them
+  # as they are only referenced within the same object file).
+target_link_options(pli PRIVATE
+    /INCLUDE:pli_embedded_runtime_bc
+    /INCLUDE:pli_embedded_runtime_bc_len
+    /INCLUDE:pli_embedded_rtplat_bc
+    /INCLUDE:pli_embedded_rtplat_bc_len
+    /INCLUDE:pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu
+    /INCLUDE:pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu
+    /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu
+    /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_aarch64_pc_windows_gnu
+    /INCLUDE:pli_embedded_rtplat_bc_aarch64_pc_windows_gnu_len)
   # compiler-rt builtins (clang_rt.builtins-*.lib) are referenced as bare
   # library names on Windows; make sure lld-link finds them via /LIBPATH.
   if(PLI_LLVM_STATIC_PREFIX)
@@ -863,16 +878,16 @@ endif()
 # Force-include lld + host target so their symbols survive static dead-stripping.
 # Homebrew lld only provides dynamic libraries, so use those directly.
 # (No whole-archive for lldMinGW: its static initializers crash pli at
-# startup; the direct lld::mingw::link reference pulls what the link needs.)
+# startup; the direct lld::mingw::link reference pulls what the link needs.
+# Same for lldELF/lldCOFF on Windows — their static initializers crash too.)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   target_link_options(pli PRIVATE
     -Wl,-force_load,${LLD_ELF_LIB}
     -Wl,-force_load,${LLD_MACHO_LIB}
     -Wl,-force_load,${LLD_COFF_LIB})
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-  target_link_options(pli PRIVATE
-    /WHOLEARCHIVE:${LLD_ELF_LIB}
-    /WHOLEARCHIVE:${LLD_COFF_LIB})
+  # No whole-archive: lldELF/lldCOFF static initializers crash on Windows
+  target_link_options(pli PRIVATE)
 else()
   target_link_options(pli PRIVATE
     -Wl,--whole-archive
@@ -912,7 +927,7 @@ option(PLI_ENABLE_MLIR "Build the experimental MLIR canary dialect (P2)" OFF)
 # Use Clang compiler ID check FIRST: clang-cl defines the Clang ID but also
 # sets MSVC=TRUE in CMake. We want -Wall -Wextra for clang-cl, not /W3.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  target_compile_options(pli PRIVATE -Wall -Wextra)
+  target_compile_options(pli PRIVATE -Wall -Wextra -g)
   # Suppress stylistic warnings that are inherent to the codebase's LLVM-interop
   # style and would require massive refactoring to eliminate.
   target_compile_options(pli PRIVATE

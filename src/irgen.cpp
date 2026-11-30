@@ -669,7 +669,7 @@ llvm::GlobalVariable* IRGen::globalString(const std::string& s) {
 // parameters is written with a single VOID in the .def).
 enum RtTok { RtVoid, RtI64, RtI32, RtI8, RtDouble, RtPtr, RtI32Ptr };
 struct RtSig {
-  RtTok ret;
+  RtTok ret = RtVoid;
   std::vector<RtTok> args;
 };
 
@@ -4276,7 +4276,7 @@ llvm::Function* IRGen::calleeFn(Symbol* sym) {
   if (f)
     return f;
   if (!sym->isEntry)
-    return f; // internal callee missing a declaration is a bug
+    return nullptr; // internal callee missing a declaration is a bug
 
   std::vector<llvm::Type*> pt;
   for (size_t i = 0; i < sym->entryParams.size(); ++i) {
@@ -4917,6 +4917,8 @@ void IRGen::emitGlobals() {
 }
 
 llvm::Value* IRGen::addressOf(Symbol* sym) {
+  if (!sym)
+    return nullptr;
   // A BASED variable (rule 25) has no storage of its own: its address is the
   // value held in the based POINTER variable, loaded at each reference.
   if (sym->basedBase)
@@ -13922,6 +13924,8 @@ void IRGen::storeCharTo(llvm::Value* addr, const Type& dt, const Val& v, SourceL
 }
 
 void IRGen::storeTo(Symbol* sym, const Val& v, SourceLoc loc) {
+  if (!sym)
+    return;
   const Type& dt = sym->ty;
   llvm::Value* addr = addressOf(sym);
   if (dt.isChar()) {
@@ -15500,7 +15504,7 @@ Val IRGen::emitExpr(HExpr* e) {
         return v;
       }
       llvm::Function* f = calleeFn(e->sym);
-      v.reg = f ? (llvm::Value*)f : llvm::Constant::getNullValue(b_.getPtrTy());
+      v.reg = f ? static_cast<llvm::Value*>(f) : llvm::Constant::getNullValue(b_.getPtrTy());
       return v;
     }
     if (!e->memberPath.empty() || e->locPtr) {
