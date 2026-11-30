@@ -326,7 +326,7 @@ Type arithResultType(const Type& a, const Type& b) {
 
 // Product of two FIXED operands: the scale of the result is the sum of the
 // operand scales, since the stored integers multiply directly (ADR-006).
-Type mulResultType(const Type& a, const Type& b) {
+static Type mulResultType(const Type& a, const Type& b) {
   if (a.k == TK::Float || b.k == TK::Float)
     return arithResultType(a, b);
   // FLOAT only for a genuine cross-base product: a fractional FIXED BINARY
@@ -372,7 +372,7 @@ Type mulResultType(const Type& a, const Type& b) {
 // integer part is wider than the raw quotient) is allowed per Y33-6003-0 §4.5;
 // the lowering then scales the raw quotient up and raises FIXEDOVERFLOW past
 // the maximum.
-Type divResultType(const Type& a, const Type& b) {
+static Type divResultType(const Type& a, const Type& b) {
   const bool bothDec = a.k == TK::FixedDec && b.k == TK::FixedDec;
   const int maxP = bothDec ? 31 : 63;
   int p1 = a.prec, q1 = a.scale, q2 = b.scale;
@@ -403,7 +403,7 @@ Type divResultType(const Type& a, const Type& b) {
 // order; each non-'*' axis is collapsed by its fixed index. Returns true and
 // fills `reduced` (the reduced-dim array type) and `nStar` when `e` is a
 // cross-section, else returns false.
-bool crossSectionType(const Expr* e, const Type& full, Type& reduced, int& nStar) {
+static bool crossSectionType(const Expr* e, const Type& full, Type& reduced, int& nStar) {
   bool isCross = false;
   nStar = 0;
   Type r = full.elementType();
@@ -424,7 +424,7 @@ bool crossSectionType(const Expr* e, const Type& full, Type& reduced, int& nStar
 // Complex arithmetic (QR2.2/CM5): an operator serves complex operands when
 // both sides are complex or numeric with at least one side complex; the
 // result is always a complex value.
-bool complexArith(const Type& a, const Type& b) {
+static bool complexArith(const Type& a, const Type& b) {
   bool ac = a.isComplex() || a.isNumeric();
   bool bc = b.isComplex() || b.isNumeric();
   return ac && bc && (a.isComplex() || b.isComplex());
@@ -8553,7 +8553,7 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
     }
     // Precision/scale override: result is FIXED BINARY(p, s), s defaults to 0.
     if (e->args.size() >= 3) {
-      int p = e->args[2]->ival;
+      int p = (int)e->args[2]->ival;
       int s = e->args.size() >= 4 ? (int)e->args[3]->ival : 0;
       if (e->args[2]->kind != Expr::IntLit || p <= 0 ||
           (e->args.size() >= 4 && (e->args[3]->kind != Expr::IntLit || s < 0))) {

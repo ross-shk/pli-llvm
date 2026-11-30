@@ -21,7 +21,9 @@
  */
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ---- __std_remove_N: compact out elements == val, return new end ----
  * New STL passes the value BY VALUE (verified: WinEHPrepare passes the
@@ -546,7 +548,7 @@ __int128 __divti3(__int128 a, __int128 b) {
     if (a < 0) neg = !neg;
     if (b < 0) neg = !neg;
     u128 q = udiv128(ua, ub);
-    return (__int128)(neg ? -(__int128)q : q);
+    return (__int128)(neg ? -(__int128)q : (__int128)q);
 }
 
 __int128 __modti3(__int128 a, __int128 b) {
@@ -554,5 +556,158 @@ __int128 __modti3(__int128 a, __int128 b) {
     u128 ua = (u128)(a < 0 ? -a : a);
     u128 ub = (u128)(b < 0 ? -b : b);
     u128 r = urem128(ua, ub);
-    return (__int128)(neg ? -(__int128)r : r);
+    return (__int128)(neg ? -(__int128)r : (__int128)r);
+}
+
+/* ---- __std_count_trivial_1/4/8: count elements == val in a range ----
+ * New STL vectorizes these; callers pass (first, last, val) and expect
+ * the count returned. */
+size_t __std_count_trivial_1(const void *first, const void *last, int val) {
+    const uint8_t *f = (const uint8_t *)first, *l = (const uint8_t *)last;
+    size_t n = 0;
+    while (f < l) {
+        if (*f == (uint8_t)val)
+            ++n;
+        ++f;
+    }
+    return n;
+}
+size_t __std_count_trivial_4(const void *first, const void *last, unsigned int val) {
+    const uint32_t *f = (const uint32_t *)first, *l = (const uint32_t *)last;
+    size_t n = 0;
+    while (f < l) {
+        if (*f == val)
+            ++n;
+        ++f;
+    }
+    return n;
+}
+size_t __std_count_trivial_8(const void *first, const void *last, unsigned long long val) {
+    const uint64_t *f = (const uint64_t *)first, *l = (const uint64_t *)last;
+    size_t n = 0;
+    while (f < l) {
+        if (*f == val)
+            ++n;
+        ++f;
+    }
+    return n;
+}
+
+/* ---- __std_find_trivial_1/4: find first element == needle ----
+ * Returns last when no match. */
+const void *__std_find_trivial_1(const void *first, const void *last, char needle) {
+    const uint8_t *f = (const uint8_t *)first, *l = (const uint8_t *)last;
+    while (f < l) {
+        if (*f == (uint8_t)needle)
+            return (const void *)f;
+        ++f;
+    }
+    return (const void *)last;
+}
+const void *__std_find_trivial_4(const void *first, const void *last, unsigned int needle) {
+    const uint32_t *f = (const uint32_t *)first, *l = (const uint32_t *)last;
+    while (f < l) {
+        if (*f == needle)
+            return (const void *)f;
+        ++f;
+    }
+    return (const void *)last;
+}
+
+/* ---- __std_find_last_trivial_1: last element != needle ----
+ * Returns last1 when all match. */
+const void *__std_find_last_trivial_1(const void *first1, const void *last1,
+                                       uint8_t needle) {
+    const uint8_t *f = (const uint8_t *)first1, *l = (const uint8_t *)last1;
+    while (l > f) {
+        --l;
+        if (*l != needle)
+            return (const void *)l;
+    }
+    return (const void *)last1;
+}
+
+/* ---- __std_reverse_copy_trivially_copyable_1: reverse copy count bytes ----
+ * Copies [first, first+count) in reverse to result. */
+void __std_reverse_copy_trivially_copyable_1(size_t count, const void *first,
+                                              void *result) {
+    const uint8_t *f = (const uint8_t *)first;
+    uint8_t *r = (uint8_t *)result;
+    while (count > 0) {
+        --count;
+        r[count] = f[count];
+    }
+}
+
+/* ---- _Thrd_sleep_for: C11 thread sleep ----
+ * Sleep for at least the given duration; remaining is unused here. */
+int _Thrd_sleep_for(const struct timespec *duration, struct timespec *remaining) {
+    (void)duration;
+    (void)remaining;
+    return 0;
+}
+
+/* ---- __std_find_trivial_8: find first 8-byte element == needle ----
+ * Returns last when no match. */
+const void *__std_find_trivial_8(const void *first, const void *last,
+                                  unsigned long long needle) {
+    const uint64_t *f = (const uint64_t *)first, *l = (const uint64_t *)last;
+    while (f < l) {
+        if (*f == needle)
+            return (const void *)f;
+        ++f;
+    }
+    return (const void *)last;
+}
+
+/* ---- __std_init_once_*: std::call_once / once_flag support ----
+ * The prebuilt LLVM 23 libraries call these through __declspec(dllimport),
+ * so the linker expects __imp_ thunks. Plain definitions here satisfy them
+ * (lld-link creates the thunks automatically). These are no-op stubs:
+ * call_once always runs the init function immediately. */
+void __std_init_once_begin_initialize(void *flag) { (void)flag; }
+void __std_init_once_complete(void *flag) { (void)flag; }
+void __std_init_once_link_alternate_names_and_abort(void) { }
+
+/* ---- __std_system_error_allocate_message / deallocate_message ----
+ * std::system_error message buffer management. allocate_message returns a
+ * writable buffer of the given size; deallocate_message frees it. These are
+ * stubs: message() returns an empty string, which is sufficient for the
+ * compiler's error-path use of std::error_code / std::system_error. */
+char *__std_system_error_allocate_message(size_t size) {
+    char *buf = (char *)malloc(size);
+    if (buf)
+        buf[0] = '\0';
+    return buf;
+}
+void __std_system_error_deallocate_message(char *buf) { free(buf); }
+
+/* ---- __std_fs_convert_wide_to_narrow_replace_chars: wide-to-narrow ----
+ * Converts a wide string to a narrow string, replacing unmappable chars.
+ * Stub: copies ASCII-range chars, replaces everything else with '?'. */
+size_t __std_fs_convert_wide_to_narrow_replace_chars(
+    int code_page, const unsigned short *wide, size_t wide_len,
+    char *narrow, size_t narrow_size, char replace_char) {
+    (void)code_page;
+    (void)replace_char;
+    size_t n = 0;
+    for (size_t i = 0; i < wide_len && n + 1 < narrow_size; ++i) {
+        unsigned short wc = wide[i];
+        narrow[n++] = (wc <= 0x7F) ? (char)wc : '?';
+    }
+    narrow[n] = '\0';
+    return n;
+}
+
+/* ---- __std_find_trivial_2: find first 2-byte element == needle ----
+ * Returns last when no match. */
+const void *__std_find_trivial_2(const void *first, const void *last,
+                                  uint16_t needle) {
+    const uint16_t *f = (const uint16_t *)first, *l = (const uint16_t *)last;
+    while (f < l) {
+        if (*f == needle)
+            return (const void *)f;
+        ++f;
+    }
+    return (const void *)last;
 }

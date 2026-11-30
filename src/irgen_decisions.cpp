@@ -600,6 +600,8 @@ void EffectWalker::walkExpr(HExpr* e, bool writeCtx) {
   case HExpr::Call:
     walkCallExpr(e, writeCtx);
     return;
+  case HExpr::PutIter:
+    break;
   }
   // An expression kind this walker does not model: claim nothing about it.
   b_.opaque = true;

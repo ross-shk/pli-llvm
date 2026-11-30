@@ -701,6 +701,9 @@ void printExpr(std::ostream& os, const HExpr* e, int ind) {
     os << ")";
     break;
   }
+  case HExpr::PutIter:
+    os << "PutIter";
+    break;
   case HExpr::Binary:
     os << "Binary(";
     printExpr(os, e->a.get(), ind);

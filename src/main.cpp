@@ -1389,5 +1389,4 @@ int main(int argc, char** argv) {
   }
   // Unreachable: createTargetMachine either links above (return 0) or returns
   // nonzero. No clang fallback remains (ADR-225).
-  return 1;
 }

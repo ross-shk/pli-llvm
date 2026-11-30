@@ -8,6 +8,8 @@
  * replaces: a custom platform provides these same symbols and the portable
  * blob links against it untouched. Self-contained by contract: names only
  * libc and pli_rt_plat.h here. */
+#define _CRT_SECURE_NO_WARNINGS
+
 #include "platform/pli_rt_plat.h"
 
 #include <stdarg.h>

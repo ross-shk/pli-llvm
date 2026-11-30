@@ -1647,7 +1647,6 @@ StmtP Parser::parseDeclare() {
     // Factored structure declaration: DECLARE <level> (N1, N2, ...) ...
     // Check for level number followed by '(' before parsing a regular item.
     if (at(Tok::Number) && !cur().isFloat) {
-      SourceLoc levelLoc = cur().loc;
       int level = boundedNonNeg(cur().text, cur().loc, d_, "level number", "(11)");
       if (level > kMaxStructureLevel) {
         d_.error(cur().loc, "a level number must not exceed 49", "(11)");
@@ -4495,7 +4494,6 @@ static FormatItem cloneFormatItem(const FormatItem& f) {
 
 bool Parser::parseFormatItemInto(std::vector<FormatItem>& out) {
   if (cur().kind == Tok::LParen) {
-    SourceLoc lparenLoc = cur().loc;
     advance();
     // Parse the repetition count as an expression (rule 47).
     // A literal integer is still allowed and will be unrolled at parse time.
@@ -5362,7 +5360,6 @@ StmtP Parser::parseRecordIO() {
   // DELETE removes the current record and takes no data clause; READ needs a
   // receiver and WRITE/REWRITE a source.
   if (!isDelete && !st->target && !st->value && !st->locateVar) {
-    const char* want = isRead ? "INTO" : "FROM";
     d_.error(st->loc,
              std::string(isRead ? "READ requires an INTO ( reference ) option; "
                                 : "WRITE/REWRITE require a FROM ( expression ) option; ") +

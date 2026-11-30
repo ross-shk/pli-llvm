@@ -361,7 +361,7 @@ llvm::Value* IRGen::unpackBitValue(llvm::Value* intval, int nbits, SourceLoc loc
     intval = b_.CreateShl(intval, (uint64_t)extra, "upj");
   llvm::Value* agg = llvm::UndefValue::get(arrTy);
   for (int k = 0; k < B; ++k) {
-    llvm::Value* shifted = b_.CreateLShr(intval, (uint64_t)(8 * (B - 1 - k)), "upsh");
+    llvm::Value* shifted = b_.CreateLShr(intval, (uint64_t)8 * (B - 1 - k), "upsh");
     llvm::Value* byte = b_.CreateTrunc(shifted, b_.getInt8Ty(), "upb");
     agg = b_.CreateInsertValue(agg, byte, (unsigned)k, "upi");
   }
@@ -402,7 +402,7 @@ llvm::Value* IRGen::unpackBitValueWide(llvm::Value* intval, int nbits, SourceLoc
     intval = b_.CreateShl(intval, (uint64_t)extra, "upj");
   llvm::Value* agg = llvm::UndefValue::get(arrTy);
   for (int k = 0; k < B; ++k) {
-    llvm::Value* shifted = b_.CreateLShr(intval, (uint64_t)(8 * (B - 1 - k)), "upsh");
+    llvm::Value* shifted = b_.CreateLShr(intval, (uint64_t)8 * (B - 1 - k), "upsh");
     llvm::Value* byte = b_.CreateTrunc(shifted, b_.getInt8Ty(), "upb");
     agg = b_.CreateInsertValue(agg, byte, (unsigned)k, "upi");
   }
@@ -3793,7 +3793,7 @@ llvm::Function* IRGen::onTrapDispatch(int key, const std::string& abortFn, bool 
     b_.CreateUnreachable();
   b_.SetInsertPoint(dspBB);
   llvm::BasicBlock* retBB = llvm::BasicBlock::Create(ctx_, "on.ret", F);
-  llvm::SwitchInst* sw = b_.CreateSwitch(top, retBB, handlers.size());
+  llvm::SwitchInst* sw = b_.CreateSwitch(top, retBB, (unsigned)handlers.size());
   for (size_t i = 0; i < handlers.size(); ++i) {
     llvm::BasicBlock* hbb = llvm::BasicBlock::Create(ctx_, "on.handle." + std::to_string(i + 1), F);
     sw->addCase(llvm::ConstantInt::get(b_.getInt64Ty(), (long long)i + 1), hbb);
@@ -6087,7 +6087,7 @@ void IRGen::declareProc(HProc* p) {
     curFn_ = tf;
     llvm::BasicBlock* tb = llvm::BasicBlock::Create(ctx_, "entry", tf);
     b_.SetInsertPoint(tb);
-    size_t targ = 0;
+    unsigned targ = 0;
     llvm::Value* resultBuf = nullptr;
     if (sret)
       resultBuf = tf->getArg(targ++);
@@ -6318,7 +6318,7 @@ void IRGen::emitPlainProc(HProc* p, llvm::Type* retLLVM) {
   // each `*`-extent parameter (rule 13) then reads its hidden i64 extent into a
   // dope slot; one hidden arg per `*` axis. The trailing args are the
   // static links (rule (8)).
-  size_t ai = 0;
+  unsigned ai = 0;
   if (p->isFunction && (p->retTy.isStruct() || p->retTy.isChar()))
     structRetPtr_ = fn->getArg(ai++); // hidden result pointer (rules 127, (34))
   for (Symbol* s : p->paramSyms)
@@ -6489,7 +6489,7 @@ void IRGen::emitMultiEntryProc(HProc* p, const std::vector<HStmt*>& entries) {
     for (Symbol* s : e->entryParamSyms)
       push(s);
 
-  size_t ai = 0;
+  unsigned ai = 0;
   for (Symbol* s : uni)
     symAddr_[s] = impl->getArg(ai++);
   std::vector<std::pair<Symbol*, llvm::Value*>> ctlHid;
@@ -6563,7 +6563,7 @@ void IRGen::emitMultiEntryProc(HProc* p, const std::vector<HStmt*>& entries) {
   for (size_t i = 0; i < entries.size(); ++i)
     for (const std::string& label : entries[i]->labels)
       labelBlocks_[label] = segs[i + 1];
-  llvm::SwitchInst* sw = b_.CreateSwitch(sel, segs[0], entries.size());
+  llvm::SwitchInst* sw = b_.CreateSwitch(sel, segs[0], (unsigned)entries.size());
   for (size_t i = 0; i < entries.size(); ++i)
     sw->addCase(llvm::ConstantInt::get(b_.getInt64Ty(), i + 1), segs[i + 1]);
 
@@ -9703,7 +9703,6 @@ void IRGen::emitRecordWrite(HStmt* s) {
 
     // Determine record size from the based variable's type.
     const Type& ty = s->locateVar->ty;
-    llvm::Value* recSize = i64(recordSize(ty));
 
     // Write the record from the based variable's buffer. A structure's
     // record image is the concatenation of its members' images (rule (113)),
@@ -10745,7 +10744,7 @@ void IRGen::emitPutDataStruct(HExpr* t, const std::string& prefix) {
     memberExpr->sym = t->sym;
     memberExpr->ty = m->ty;
     memberExpr->memberPath = t->memberPath;
-    memberExpr->memberPath.push_back(i);
+    memberExpr->memberPath.push_back((unsigned)i);
     memberExpr->loc = t->loc;
     if (m->ty.isStruct()) {
       emitPutDataStruct(memberExpr.get(), memberName);

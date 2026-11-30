@@ -447,7 +447,6 @@ size_t Preprocessor::processDirective(const fs::path& path, const std::string& s
         }
       }
       if (toPos != std::string::npos) {
-        source.substr(wordEnd, end - wordEnd);
         std::string label = trim(trimmedOp.substr(toPos + 2));
         if (active) {
           if (!handleGoto(path, name, label, directiveLine, directiveCol))

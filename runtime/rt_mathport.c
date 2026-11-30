@@ -166,6 +166,7 @@ static double pli_m_fmod(double x,double y){
  */
 
 
+#undef N
 #define N (1 << EXP_TABLE_BITS)
 
 static const pli_m_exp_data_t pli_m_exp_data = {
@@ -348,6 +349,7 @@ static const pli_m_exp_data_t pli_m_exp_data = {
  */
 
 
+#undef N
 #define N (1 << LOG_TABLE_BITS)
 
 static const pli_m_log_data_t pli_m_log_data = {
@@ -676,6 +678,7 @@ that logc + poly(z/c - 1) has small error, however near x == 1 when
  */
 
 
+#undef N
 #define N (1 << LOG2_TABLE_BITS)
 
 static const pli_m_log2_data_t pli_m_log2_data = {
@@ -2030,11 +2033,13 @@ static double pli_m_tan(double x)
  */
 
 
+#undef N
 #define N (1 << EXP_TABLE_BITS)
 #define InvLn2N pli_m_exp_data.invln2N
 #define NegLn2hiN pli_m_exp_data.negln2hiN
 #define NegLn2loN pli_m_exp_data.negln2loN
 #define Shift pli_m_exp_data.shift
+#undef T
 #define T pli_m_exp_data.tab
 #define C2 pli_m_exp_data.poly[5 - EXP_POLY_ORDER]
 #define C3 pli_m_exp_data.poly[6 - EXP_POLY_ORDER]
@@ -2379,12 +2384,17 @@ static double pli_m_expo2(double x, double sign)
  */
 
 
+#undef T
 #define T pli_m_log_data.tab
+#undef T2
 #define T2 pli_m_log_data.tab2
+#undef B
 #define B pli_m_log_data.poly1
+#undef A
 #define A pli_m_log_data.poly
 #define Ln2hi pli_m_log_data.ln2hi
 #define Ln2lo pli_m_log_data.ln2lo
+#undef N
 #define N (1 << LOG_TABLE_BITS)
 #define OFF 0x3fe6000000000000
 
@@ -2403,7 +2413,9 @@ static double pli_m_log(double x)
 
 	ix = asuint64(x);
 	top = pli_m_log_top16(x);
+#undef LO
 #define LO asuint64(1.0 - 0x1p-4)
+#undef HI
 #define HI asuint64(1.0 + 0x1.09p-4)
 	if (predict_false(ix - LO < HI - LO)) {
 		/* Handle close to 1.0 inputs separately.  */
@@ -2610,12 +2622,17 @@ static double pli_m_log1p(double x)
  */
 
 
+#undef T
 #define T pli_m_log2_data.tab
+#undef T2
 #define T2 pli_m_log2_data.tab2
+#undef B
 #define B pli_m_log2_data.poly1
+#undef A
 #define A pli_m_log2_data.poly
 #define InvLn2hi pli_m_log2_data.invln2hi
 #define InvLn2lo pli_m_log2_data.invln2lo
+#undef N
 #define N (1 << LOG2_TABLE_BITS)
 #define OFF 0x3fe6000000000000
 
@@ -2634,7 +2651,9 @@ static double pli_m_log2(double x)
 
 	ix = asuint64(x);
 	top = pli_m_log2_top16(x);
+#undef LO
 #define LO asuint64(1.0 - 0x1.5b51p-5)
+#undef HI
 #define HI asuint64(1.0 + 0x1.6ab2p-5)
 	if (predict_false(ix - LO < HI - LO)) {
 		/* Handle close to 1.0 inputs separately.  */
