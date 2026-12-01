@@ -204,7 +204,8 @@ set(RT_PORTABLE_SRCS
   runtime/rt_storage.c runtime/rt_get.c runtime/rt_file.c
   runtime/rt_edit.c runtime/rt_task.c runtime/rt_sync.c
   runtime/rt_input.c runtime/rt_fbroker.c
-  runtime/rt_sched.c)
+  runtime/rt_sched.c
+  runtime/rt_crypto.c runtime/rt_encoding.c runtime/rt_datetime.c)
 # Platform selection by host (CMAKE_SYSTEM_NAME / CMAKE_SYSTEM_PROCESSOR).
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   set(RT_PLAT_C "runtime/platform/windows/rt_plat.c")
@@ -805,15 +806,27 @@ target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_runtime_bc
     /INCLUDE:pli_embedded_runtime_bc_len
     /INCLUDE:pli_embedded_rtplat_bc
-    /INCLUDE:pli_embedded_rtplat_bc_len
+    /INCLUDE:pli_embedded_rtplat_bc_len)
+if(PLI_HAVE_LINUX_X86_64_RUNTIME)
+  target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu
-    /INCLUDE:pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu_len)
+endif()
+if(PLI_HAVE_LINUX_AARCH64_RUNTIME)
+  target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu
-    /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu_len)
+endif()
+if(PLI_HAVE_WINDOWS_X86_64_RUNTIME)
+  target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu
-    /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu_len
+    /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu_len)
+endif()
+if(PLI_HAVE_WINDOWS_AARCH64_RUNTIME)
+  target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_aarch64_pc_windows_gnu
     /INCLUDE:pli_embedded_rtplat_bc_aarch64_pc_windows_gnu_len)
+endif()
   # compiler-rt builtins (clang_rt.builtins-*.lib) are referenced as bare
   # library names on Windows; make sure lld-link finds them via /LIBPATH.
   if(PLI_LLVM_STATIC_PREFIX)

@@ -1,0 +1,8 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* Diagnostic: ADDDAYS with a non-char first argument is rejected. */
+ baddatearith: procedure options(main);
+   declare d char(8);
+   declare n fixed bin(31);
+   d = adddays(n, 1);
+ end baddatearith;

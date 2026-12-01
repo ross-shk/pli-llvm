@@ -76,6 +76,16 @@ Built-in names are case-insensitive. Some built-ins require a constant argument 
 | File     | `LINENO`                                                                                                                                    | `( x )`                  | `FIXED BIN(31)`                   |
 | File     | `PAGENO`                                                                                                                                    | `( x )`                  | `FIXED BIN(31)`                   |
 | IBM      | `ISOCHAR`                                                                                                                                    | `( lo, hi )`             | `CHAR(n)`                         |
+| Crypto   | `SHA2DIGEST256`                                                                                                                              | `( s )`                  | `CHAR(20)` (raw 256-bit digest, first 20 bytes) |
+| Crypto   | `UUID4`                                                                                                                                      | `( )`                    | `CHAR(16)` (binary UUID)          |
+| Encoding | `HEXENCODE`                                                                                                                                  | `( s )`                  | `CHAR(2*len(s))` (uppercase hex)  |
+| Encoding | `HEXENCODE8`                                                                                                                                 | `( s )`                  | `CHAR(2*len(s))` (UTF-8 source)   |
+| Encoding | `MEMUVALID8`                                                                                                                                 | `( s )`                  | `FIXED BIN(31)` (1 = valid UTF-8) |
+| Date     | `ADDDAYS`                                                                                                                                    | `( date, n )`            | `CHAR(len(date))` (`YYYYMMDD`)    |
+| Date     | `DAYSDIFF`                                                                                                                                   | `( d1, d2 )`             | `FIXED BIN(31)` (d1 − d2 days)    |
+| Date     | `ISLEAP`                                                                                                                                     | `( date )`               | `BIT(1)`                          |
+| Date     | `LASTDAY`                                                                                                                                    | `( date )`               | `CHAR(len(date))` (last day of month) |
+| Date     | `WEEKDAY`                                                                                                                                    | `( date )`               | `FIXED BIN(31)` (1=Mon … 7=Sun)   |
 
 `*` = must be a constant in the current stage.
 
@@ -360,6 +370,60 @@ put skip list(length(h));       /* 3 */
 ```pli
 put skip list('Run started:', date(), time());  /* e.g. 20261002 094210 */
 put skip list(datetime());                      /* e.g. 20261002094210 */
+```
+
+---
+## Crypto / encoding / date-time built-ins (z/OS 6.2 enhancements)
+
+### `SHA2DIGEST256(s)` → `CHAR(20)`
+
+Returns the first 20 bytes of the SHA-256 digest of `s` as a raw binary string. Use `HEXENCODE` to render it.
+
+```pli
+declare d char(20);
+d = sha2digest256('abc');
+```
+
+### `UUID4()` → `CHAR(16)`
+
+Returns a 16-byte version-4 (random) UUID in binary form (variant bits set per RFC 4122). Not cryptographically strong in this release (seeded PRNG).
+
+### `HEXENCODE(s)` → `CHAR(2*len(s))`
+
+Uppercase hexadecimal encoding of the bytes of `s`.
+
+### `HEXENCODE8(s)` → `CHAR(2*len(s))`
+
+Same as `HEXENCODE`, documented for UTF-8 source input.
+
+### `MEMUVALID8(s)` → `FIXED BIN(31)`
+
+Returns `1` if `s` is well-formed UTF-8, `0` otherwise.
+
+### `ADDDAYS(date, n)` → `CHAR(len(date))`
+
+Adds `n` days to a `YYYYMMDD` date string and returns the resulting `YYYYMMDD` string.
+
+### `DAYSDIFF(d1, d2)` → `FIXED BIN(31)`
+
+Returns the number of days between two `YYYYMMDD` dates (`days(d1) − days(d2)`).
+
+### `ISLEAP(date)` → `BIT(1)`
+
+Returns `1` if the year of `date` is a leap year.
+
+### `LASTDAY(date)` → `CHAR(len(date))`
+
+Returns the last day of the month of `date` as a `YYYYMMDD` string.
+
+### `WEEKDAY(date)` → `FIXED BIN(31)`
+
+Returns the day of the week of `date`: `1` = Monday … `7` = Sunday.
+
+```pli
+declare s char(8);
+s = adddays('20240228', 1);   /* '20240229' */
+if weekday('20240101') = 1 then put skip list('Monday');
 ```
 
 ---

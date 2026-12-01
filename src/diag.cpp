@@ -33,7 +33,7 @@ void Diags::emit(const char* level, SourceLoc loc, const std::string& msg, const
     std::string ln;
     for (int i = 0; i < lineNum && std::getline(is, ln); ++i) {
     }
-    if (!ln.empty()) {
+    if (!ln.empty() || lineNum > 0) {
       int target = col > 0 ? col - 1 : 0;
       int d = 0;
       for (int j = 0; j < target && j < (int)ln.size(); ++j) {

@@ -1,0 +1,35 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* HEXENCODE / HEXENCODE8 / MEMUVALID8 round-trips. */
+ encoding_test: procedure options(main);
+   declare s char(3);
+   declare h char(6);
+   declare v fixed bin(31);
+
+   /* HEXENCODE round-trip: 'AbC' -> 416243. */
+   s = 'AbC';
+   h = hexencode(s);
+   if h ^= '416243' then do;
+     put skip list('FAIL hexencode', h); stop;
+   end;
+
+   /* HEXENCODE8 same output for ASCII input. */
+   h = hexencode8(s);
+   if h ^= '416243' then do;
+     put skip list('FAIL hexencode8', h); stop;
+   end;
+
+   /* MEMUVALID8: valid ASCII -> 1. */
+   v = memuvalid8('hello');
+   if v ^= 1 then do;
+     put skip list('FAIL memuvalid8 ascii', v); stop;
+   end;
+
+   /* MEMUVALID8: empty string -> 1. */
+   v = memuvalid8('');
+   if v ^= 1 then do;
+     put skip list('FAIL memuvalid8 empty', v); stop;
+   end;
+
+   put skip list('PASS encoding');
+ end encoding_test;

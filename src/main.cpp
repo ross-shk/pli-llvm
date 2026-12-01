@@ -585,9 +585,6 @@ static bool compileOne(Preprocessor& preprocessor, const std::string& input, std
 }
 
 int main(int argc, char** argv) {
-  std::fprintf(stderr, "DEBUG: main() entry\n");
-  std::fflush(stderr);
-  return 0;
   std::vector<std::string> inputs;
   std::string output, triple;
   std::string sysrootDir;

@@ -7691,6 +7691,136 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
     e->ty = Type::fixedBin(31, 0);
     return true;
   }
+  // SHA2DIGEST256(s) (z/OS 6.2): CHAR(20) raw digest (rule (123)).
+  if (e->name == "SHA2DIGEST256") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, "SHA2DIGEST256 expects 1 argument (string)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    if (!e->args[0]->ty.isChar()) {
+      d_.error(e->args[0]->loc, "SHA2DIGEST256 argument must be a character string", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::chr(20);
+    return true;
+  }
+  // UUID4() -> CHAR(16) (rule (123)).
+  if (e->name == "UUID4") {
+    if (!e->args.empty()) {
+      d_.error(e->loc, "UUID4 takes no arguments", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::chr(16);
+    return true;
+  }
+  // HEXENCODE/HEXENCODE8(s) -> CHAR(2*n) (rule (123)).
+  if (e->name == "HEXENCODE" || e->name == "HEXENCODE8") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, "HEXENCODE expects 1 argument (string)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    if (!e->args[0]->ty.isChar()) {
+      d_.error(e->args[0]->loc, "HEXENCODE argument must be a character string", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::chr(e->args[0]->ty.len * 2);
+    return true;
+  }
+  // MEMUVALID8(s) -> FIXED BIN(31,0) (rule (123)).
+  if (e->name == "MEMUVALID8") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, "MEMUVALID8 expects 1 argument (string)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    if (!e->args[0]->ty.isChar()) {
+      d_.error(e->args[0]->loc, "MEMUVALID8 argument must be a character string", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::fixedBin(31, 0);
+    return true;
+  }
+  // ADDDAYS(d, n) -> CHAR (same width as the input date) (rule (123)).
+  if (e->name == "ADDDAYS") {
+    if (e->args.size() != 2) {
+      d_.error(e->loc, "ADDDAYS expects 2 arguments (date, days)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    if (!e->args[0]->ty.isChar() || !e->args[1]->ty.isNumeric()) {
+      d_.error(e->args[0]->loc, "ADDDAYS arguments must be (char, numeric)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::chr(e->args[0]->ty.len);
+    return true;
+  }
+  // DAYSDIFF(d1, d2) -> FIXED BIN(31,0) (rule (123)).
+  if (e->name == "DAYSDIFF") {
+    if (e->args.size() != 2) {
+      d_.error(e->loc, "DAYSDIFF expects 2 arguments (date1, date2)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    if (!e->args[0]->ty.isChar() || !e->args[1]->ty.isChar()) {
+      d_.error(e->args[0]->loc, "DAYSDIFF arguments must be (char, char)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::fixedBin(31, 0);
+    return true;
+  }
+  // ISLEAP(d) -> BIT(1) (rule (123)).
+  if (e->name == "ISLEAP") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, "ISLEAP expects 1 argument (date)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    if (!e->args[0]->ty.isChar()) {
+      d_.error(e->args[0]->loc, "ISLEAP argument must be a character string", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::bit(1);
+    return true;
+  }
+  // LASTDAY(d) -> CHAR (same width as the input date) (rule (123)).
+  if (e->name == "LASTDAY") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, "LASTDAY expects 1 argument (date)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    if (!e->args[0]->ty.isChar()) {
+      d_.error(e->args[0]->loc, "LASTDAY argument must be a character string", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::chr(e->args[0]->ty.len);
+    return true;
+  }
+  // WEEKDAY(d) -> FIXED BIN(31,0), 1=Monday..7=Sunday (rule (123)).
+  if (e->name == "WEEKDAY") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, "WEEKDAY expects 1 argument (date)", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    if (!e->args[0]->ty.isChar()) {
+      d_.error(e->args[0]->loc, "WEEKDAY argument must be a character string", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::fixedBin(31, 0);
+    return true;
+  }
   // OMITTED/PRESENT (extension, ADR-119): test whether an OPTIONAL
   // parameter was omitted at the call (passed '*' or left out). Codegen
   // compares the by-reference slot against null.

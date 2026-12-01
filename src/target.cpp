@@ -15,12 +15,12 @@ namespace pli {
 // Initialize all LLVM targets for cross-compilation support.
 void initializeAllTargets() {
   static const bool inited = [] {
-    // llvm::InitializeAllTargetInfos();
-    // llvm::InitializeAllAsmParsers();
-    // llvm::InitializeAllAsmPrinters();
-    // llvm::InitializeAllTargets();
-    // llvm::InitializeAllDisassemblers();
-    // llvm::InitializeNativeTarget();
+    llvm::InitializeAllTargetInfos();
+    llvm::InitializeAllAsmParsers();
+    llvm::InitializeAllAsmPrinters();
+    llvm::InitializeAllTargets();
+    llvm::InitializeAllDisassemblers();
+    llvm::InitializeNativeTarget();
     return true;
   }();
   (void)inited;

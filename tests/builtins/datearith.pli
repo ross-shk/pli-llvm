@@ -1,0 +1,69 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* ADDDAYS / DAYSDIFF / ISLEAP / LASTDAY / WEEKDAY round-trips
+    with known calendar values (YYYYMMDD; WEEKDAY 1=Monday..7=Sunday).
+    DAYSDIFF(d1, d2) = days(d1) - days(d2). */
+ datearith_test: procedure options(main);
+   declare r fixed bin(31);
+   declare s char(8);
+
+   /* ISLEAP: 2024 & 2000 leap, 2023 & 1900 not. */
+   r = isleap('20240229'); if r ^= 1 then do;
+     put skip list('FAIL isleap 2024', r); stop;
+   end;
+   r = isleap('20000229'); if r ^= 1 then do;
+     put skip list('FAIL isleap 2000', r); stop;
+   end;
+   r = isleap('20230101'); if r ^= 0 then do;
+     put skip list('FAIL isleap 2023', r); stop;
+   end;
+   r = isleap('19000229'); if r ^= 0 then do;
+     put skip list('FAIL isleap 1900', r); stop;
+   end;
+
+   /* LASTDAY. */
+   s = lastday('20240215'); if s ^= '20240229' then do;
+     put skip list('FAIL lastday feb2024', s); stop;
+   end;
+   s = lastday('20230215'); if s ^= '20230228' then do;
+     put skip list('FAIL lastday feb2023', s); stop;
+   end;
+   s = lastday('20240115'); if s ^= '20240131' then do;
+     put skip list('FAIL lastday jan2024', s); stop;
+   end;
+
+   /* ADDDAYS: month boundary, leap day, year boundary, negative. */
+   s = adddays('20240228', 1); if s ^= '20240229' then do;
+     put skip list('FAIL adddays feb28+1', s); stop;
+   end;
+   s = adddays('20240229', 1); if s ^= '20240301' then do;
+     put skip list('FAIL adddays feb29+1', s); stop;
+   end;
+   s = adddays('20231231', 1); if s ^= '20240101' then do;
+     put skip list('FAIL adddays dec31+1', s); stop;
+   end;
+   s = adddays('20240301', -1); if s ^= '20240229' then do;
+     put skip list('FAIL adddays mar1-1', s); stop;
+   end;
+
+   /* DAYSDIFF(d1, d2) = days(d1) - days(d2). */
+   r = daysdiff('20240102', '20240101'); if r ^= 1 then do;
+     put skip list('FAIL daysdiff +1', r); stop;
+   end;
+   r = daysdiff('20240101', '20240102'); if r ^= -1 then do;
+     put skip list('FAIL daysdiff -1', r); stop;
+   end;
+   r = daysdiff('20240101', '20240101'); if r ^= 0 then do;
+     put skip list('FAIL daysdiff same', r); stop;
+   end;
+
+   /* WEEKDAY: 2024-01-01 Monday=1, 2024-01-07 Sunday=7. */
+   r = weekday('20240101'); if r ^= 1 then do;
+     put skip list('FAIL weekday mon', r); stop;
+   end;
+   r = weekday('20240107'); if r ^= 7 then do;
+     put skip list('FAIL weekday sun', r); stop;
+   end;
+
+   put skip list('PASS datearith');
+ end datearith_test;

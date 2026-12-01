@@ -1,0 +1,21 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* UUID4: 16-byte binary UUID; version 4 (nibble '4' at hex pos 13) and
+    variant 10xx (nibble 8/B at hex pos 17), checked via HEXENCODE
+    round-trip. */
+ uuid4_test: procedure options(main);
+   declare u char(16);
+   declare h char(32);
+   u = uuid4();
+   h = hexencode(u);
+   if substr(h, 13, 1) ^= '4' then do;
+     put skip list('FAIL uuid4 version', h);
+     stop;
+   end;
+   if (substr(h, 17, 1) ^= '8') & (substr(h, 17, 1) ^= '9') &
+       (substr(h, 17, 1) ^= 'A') & (substr(h, 17, 1) ^= 'B') then do;
+     put skip list('FAIL uuid4 variant', h);
+     stop;
+   end;
+   put skip list('PASS uuid4');
+ end uuid4_test;
