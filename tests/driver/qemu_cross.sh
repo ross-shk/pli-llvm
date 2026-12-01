@@ -85,8 +85,8 @@ test_triple() {
       return
     fi
     if ! $PLI --triple "$triple" "$OUT.pli" -o "$base" 2>"$base.link.err"; then
-      if grep -qi "no embedded runtime" "$base.link.err"; then
-        echo "SKIP: $triple link (no embedded runtime bitcode — bootstrap follow-up)"
+      if grep -qi "no embedded" "$base.link.err"; then
+        echo "SKIP: $triple link (no embedded platform runtime bitcode)"
         return
       fi
       echo "FAIL: $triple link (unexpected error)"

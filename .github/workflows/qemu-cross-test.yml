@@ -42,8 +42,8 @@ jobs:
       - name: Smoke test cross (aarch64 musl under QEMU)
         run: |
           ./build/cmake/pli --triple aarch64-unknown-linux-musl examples/smoke_test.pli -o examples/out/smoke_test_aarch64 2>examples/out/smoke_aarch64.err || true
-          if grep -qi "no embedded runtime" examples/out/smoke_aarch64.err; then
-            echo "SKIP: aarch64 smoke test (no embedded runtime bitcode — bootstrap follow-up)"
-          else
+           if grep -qi "no embedded" examples/out/smoke_aarch64.err; then
+             echo "SKIP: aarch64 smoke test (no embedded platform runtime bitcode)"
+           else
             qemu-aarch64-static examples/out/smoke_test_aarch64 | grep -q "PASS smoke test" || exit 1
           fi

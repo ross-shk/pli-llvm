@@ -113,10 +113,15 @@ const RuntimeBlob* selectPlatformForTarget(const llvm::Triple& t) {
   // below would silently merge a Linux/Windows platform into an Apple binary.
   if (tgtTriple.isOSDarwin())
     return nullptr;
-  // Fallback to default blob
+  // Fallback to default blob only when it matches the target's arch; otherwise
+  // there is no compatible embedded platform blob (e.g. cross arch without a
+  // matching per-target blob) and the caller reports "no embedded platform".
   for (const auto& blob : blobs) {
     if (blob.target == PLI_TARGET_TRIPLE) {
-      return &blob;
+      llvm::Triple defTriple(blob.target);
+      if (defTriple.getArch() == tgtTriple.getArch())
+        return &blob;
+      return nullptr;
     }
   }
   return nullptr;
