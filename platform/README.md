@@ -19,3 +19,23 @@ with programs); musl is MIT; mingw-w64 runtime is public domain/Zope.
 Per-arch releases carry the matching arch's files from
 `platform/linux-musl/<arch>/`; the build embeds only the matching arch and
 warns when the arch is missing.
+
+## QEMU cross-compile testing
+
+Cross-compiled PL/I programs for non-host musl/gnu triples are executed under
+QEMU user-mode emulation (`qemu-<arch>-static`) so CI can run binaries built
+for arches the host cannot run natively.
+
+| Image | Distro | QEMU package | Arches (Phase 1) | How to run |
+|---|---|---|---|---|
+| `docker/Dockerfile.qemu-test` | Alpine | `qemu-user-static` | `x86_64`, `aarch64`, `arm`, `riscv64` (musl + gnu) | `docker/run-cross-test.sh qemu-cross` |
+
+CI runs `tests/driver/qemu_cross.sh` directly on ubuntu-latest (`apt-get install qemu-user-static`), not in Docker. The test covers every runtime-supported platform from `src/embedded_runtime.cpp`:
+
+- **Linux musl** (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`): `-emit-llvm` triple preservation + link+run (native for host arch, QEMU for cross arch, SKIP pre-bootstrap when runtime bitcode is not yet embedded).
+- **Linux gnu** (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`): same as musl — link+run gated on embedded runtime bitcode.
+- **Windows gnu** (`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnu`): `-emit-llvm` triple preservation only (cannot execute under QEMU on Linux CI).
+- **macOS** (`arm64-apple-macosx15.0`): `-emit-llvm` triple preservation only (cannot execute under QEMU on Linux CI).
+
+Non-Linux triples and cross arches without embedded runtime bitcode SKIP link+run with an informative message; `-emit-llvm` triple preservation is always checked.
+

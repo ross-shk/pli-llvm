@@ -12,7 +12,7 @@ WINE_IMG=${WINE_IMG:-pli-wine-test}
 PLATFORM=${PLATFORM:-}
 
 usage() {
-  echo "usage: $(basename "$0") build|linux-native [test-group]|wine-run <prog.exe>"
+  echo "usage: $(basename "$0") build|linux-native [test-group]|wine-run <prog.exe>|qemu-cross"
   exit 2
 }
 
@@ -45,9 +45,21 @@ cmd_wine_run() {
   docker run --rm $PLATFORM -v "$ROOT:/work" -w /work "$WINE_IMG" wine64 "$EXE"
 }
 
+cmd_qemu_cross() {
+  # QEMU user-mode cross-compile test: build the Alpine + qemu-user-static
+  # image, then run tests/driver/qemu_cross.sh against the host-built pli.
+  QEMU_IMG=${QEMU_IMG:-pli-qemu-test}
+  docker build -f "$ROOT/docker/Dockerfile.qemu-test" -t "$QEMU_IMG" "$ROOT/docker"
+  PLI_BIN="$ROOT/build/cmake/pli"
+  [ -f "$PLI_BIN" ] || { echo "run-cross-test.sh: $PLI_BIN not found — build pli first" >&2; exit 1; }
+  docker run --rm $PLATFORM -v "$ROOT:/work" -w /work "$QEMU_IMG" \
+    sh /work/tests/driver/qemu_cross.sh
+}
+
 case ${1:-} in
   build) shift; cmd_build "$@" ;;
   linux-native) shift; cmd_linux_native "$@" ;;
   wine-run) shift; cmd_wine_run "$@" ;;
+  qemu-cross) shift; cmd_qemu_cross "$@" ;;
   *) usage ;;
 esac

@@ -545,6 +545,7 @@ def main():
         ("tests/builtins", "system"): "needs Unix true/false commands",
         ("tests/core", "socket_pair"): "needs <sys/socket.h>",
         ("tests/driver", "task_record"): "needs a POSIX FIFO",
+        ("tests/driver", "qemu_cross"): "QEMU user-mode unavailable on Windows runners",
     }
 
     # Tests that need a C compiler for the C side of the interop. They are

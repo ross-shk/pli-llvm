@@ -1,0 +1,19 @@
+# QEMU user-mode cross-compile test runner for pli.
+# Alpine + qemu-user-static: static-musl binaries for non-host arches run under
+# qemu-<arch>-static with no chroot or rootfs needed. The pli binary itself is
+# built on the host and mounted in at /work/build/cmake/pli.
+FROM alpine:latest
+RUN apk add --no-cache \
+      qemu-user-static \
+      clang \
+      cmake \
+      ninja \
+      python3 \
+      git \
+      bash \
+      coreutils
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+WORKDIR /work
+ENV PLI_DEFAULT_CMD='sh /work/tests/driver/qemu_cross.sh'
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

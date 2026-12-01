@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM
+# CI: QEMU user-mode cross-compile testing for non-host musl triples.
+# Runs independently of the main build workflow.
+name: qemu-cross-test
+on:
+  release:
+    types: [published]
+
+jobs:
+  qemu-cross-test:
+    defaults:
+      run:
+        shell: bash
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM + lld + qemu-user-static
+        run: |
+          LLVM_MAJOR=$(awk -F= '/^LLVM_VER=/{split($2,a,"."); print a[1]; exit}' scripts/llvm_static.pins)
+          echo "LLVM_MAJOR=$LLVM_MAJOR" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y wget gnupg lsb-release musl-dev musl-tools zstd qemu-user-static
+          wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/$(. /etc/os-release && echo $VERSION_CODENAME)/ llvm-toolchain-$(. /etc/os-release && echo $VERSION_CODENAME)-$LLVM_MAJOR main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y clang-$LLVM_MAJOR lld-$LLVM_MAJOR llvm-$LLVM_MAJOR llvm-$LLVM_MAJOR-dev libclang-$LLVM_MAJOR-dev liblld-$LLVM_MAJOR-dev ninja-build cmake python3 git
+          sudo ln -sf /usr/bin/clang-$LLVM_MAJOR /usr/bin/clang && sudo ln -sf /usr/bin/clang++-$LLVM_MAJOR /usr/bin/clang++
+          echo "CMAKE_PREFIX_PATH=/usr/lib/llvm-$LLVM_MAJOR" >> "$GITHUB_ENV"
+          sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps"
+          echo "$HOME/pli-deps/bin" >> "$GITHUB_PATH"
+      - name: Configure (CMake + Ninja)
+        run: cmake -G Ninja -S . -B build/cmake -DCMAKE_PREFIX_PATH=/usr/lib/llvm-$LLVM_MAJOR -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - name: Build
+        run: cmake --build build/cmake -j$(nproc)
+      - name: QEMU cross-compile test (qemu_cross.sh)
+        run: tests/driver/qemu_cross.sh
+      - name: Smoke test native (x86_64 musl)
+        run: |
+          ./build/cmake/pli --triple x86_64-unknown-linux-musl examples/smoke_test.pli -o examples/out/smoke_test_x86_64 || exit 1
+          examples/out/smoke_test_x86_64 | grep -q "PASS smoke test" || exit 1
+      - name: Smoke test cross (aarch64 musl under QEMU)
+        run: |
+          ./build/cmake/pli --triple aarch64-unknown-linux-musl examples/smoke_test.pli -o examples/out/smoke_test_aarch64 2>examples/out/smoke_aarch64.err || true
+          if grep -qi "no embedded runtime" examples/out/smoke_aarch64.err; then
+            echo "SKIP: aarch64 smoke test (no embedded runtime bitcode — bootstrap follow-up)"
+          else
+            qemu-aarch64-static examples/out/smoke_test_aarch64 | grep -q "PASS smoke test" || exit 1
+          fi
