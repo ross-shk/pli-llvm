@@ -302,7 +302,9 @@ x86_64-unknown-linux-gnu;aarch64-unknown-linux-gnu;
 x86_64-pc-windows-gnu;aarch64-pc-windows-gnu
 ```
 
-These four platform blobs (fiber asm + seam + MinGW overrides) are always embedded. The portable runtime blob is compiled once (host target) and reused universally — its triple and data layout are overridden at link time so it lowers for any supported target.
+These four platform blobs (fiber asm + seam + MinGW overrides) are always embedded when their target system headers are available; embedding now happens on the first build pass (no bootstrap follow-up). A target whose headers are absent on the host is simply omitted, and the corresponding `PLI_HAVE_*` flag stays 0.
+
+The portable runtime blob is compiled once (host target) and reused universally — its triple and data layout are overridden at link time so it lowers for any supported target.
 
 Darwin: only the platform blob (`pli_rtplat.bc`) is vendored under `platform/darwin-runtime/arm64/`; the portable blob is universal and embedded once.
 

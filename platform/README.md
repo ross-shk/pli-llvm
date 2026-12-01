@@ -32,8 +32,8 @@ for arches the host cannot run natively.
 
 CI runs `tests/driver/qemu_cross.sh` directly on ubuntu-latest (`apt-get install qemu-user-static`), not in Docker. The test covers every runtime-supported platform from `src/embedded_runtime.cpp`:
 
-- **Linux musl** (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`): `-emit-llvm` triple preservation + link+run (native for host arch, QEMU for cross arch, SKIP pre-bootstrap when runtime bitcode is not yet embedded).
-- **Linux gnu** (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`): same as musl — link+run gated on embedded runtime bitcode.
+- **Linux musl** (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`): `-emit-llvm` triple preservation + link+run (native for host arch, QEMU for cross arch; musl reuses the gnu Linux platform blob per arch+OS, embedded on the first build when target headers are present).
+- **Linux gnu** (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`): same as musl — link+run gated on embedded runtime bitcode (embedded on the first build when target headers are present).
 - **Windows gnu** (`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnu`): `-emit-llvm` triple preservation only (cannot execute under QEMU on Linux CI).
 - **macOS** (`arm64-apple-macosx15.0`): `-emit-llvm` triple preservation only (cannot execute under QEMU on Linux CI).
 

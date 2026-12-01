@@ -489,27 +489,37 @@ else()
   set(PLI_HOST_SYSROOT_FLAG "")
 endif()
 
-# Cross-target runtime blobs are optional: they only get embedded into `pli`
-# when their generated .inc file is available. Cross-target bitcode requires
-# target system headers (musl/ucrt) that may not be present in a given build
-# environment, so default to not embedding them and only enable when a .inc
-# file already exists (e.g. from a prior successful cross build).
+# Cross-target platform blobs are optional: they only get embedded into `pli`
+# when the target's system headers are available. Decide at configure time from
+# the same clang cross-compile probe the build loop runs (whether <stdio.h>
+# compiles for that target), so the blobs embed on the first build pass instead
+# of requiring a bootstrap follow-up configure.
 set(PLI_HAVE_LINUX_X86_64_RUNTIME 0)
 set(PLI_HAVE_LINUX_AARCH64_RUNTIME 0)
 set(PLI_HAVE_WINDOWS_X86_64_RUNTIME 0)
 set(PLI_HAVE_WINDOWS_AARCH64_RUNTIME 0)
-if(EXISTS "${CMAKE_BINARY_DIR}/embedded_rtplat_x86_64_unknown_linux_gnu.inc")
-  set(PLI_HAVE_LINUX_X86_64_RUNTIME 1)
-endif()
-if(EXISTS "${CMAKE_BINARY_DIR}/embedded_rtplat_aarch64_unknown_linux_gnu.inc")
-  set(PLI_HAVE_LINUX_AARCH64_RUNTIME 1)
-endif()
-if(EXISTS "${CMAKE_BINARY_DIR}/embedded_rtplat_x86_64_pc_windows_gnu.inc")
-  set(PLI_HAVE_WINDOWS_X86_64_RUNTIME 1)
-endif()
-if(EXISTS "${CMAKE_BINARY_DIR}/embedded_rtplat_aarch64_pc_windows_gnu.inc")
-  set(PLI_HAVE_WINDOWS_AARCH64_RUNTIME 1)
-endif()
+
+set(_cross_probe_src ${CMAKE_BINARY_DIR}/_cross_probe.c)
+file(WRITE ${_cross_probe_src} "#include <stdio.h>\nint main(void){return 0;}\n")
+foreach(_cross_target IN ITEMS
+        x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+        x86_64-pc-windows-gnu aarch64-pc-windows-gnu)
+  execute_process(
+    COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -target ${_cross_target} -c ${_cross_probe_src}
+            -o ${CMAKE_BINARY_DIR}/_cross_probe_${_cross_target}.o
+    RESULT_VARIABLE _cross_rc OUTPUT_QUIET ERROR_QUIET)
+  if(_cross_rc EQUAL 0)
+    if(_cross_target STREQUAL "x86_64-unknown-linux-gnu")
+      set(PLI_HAVE_LINUX_X86_64_RUNTIME 1)
+    elseif(_cross_target STREQUAL "aarch64-unknown-linux-gnu")
+      set(PLI_HAVE_LINUX_AARCH64_RUNTIME 1)
+    elseif(_cross_target STREQUAL "x86_64-pc-windows-gnu")
+      set(PLI_HAVE_WINDOWS_X86_64_RUNTIME 1)
+    elseif(_cross_target STREQUAL "aarch64-pc-windows-gnu")
+      set(PLI_HAVE_WINDOWS_AARCH64_RUNTIME 1)
+    endif()
+  endif()
+endforeach()
 
 target_compile_definitions(pli PRIVATE
   PLI_VERSION="${PLI_VERSION}"
@@ -1067,6 +1077,7 @@ foreach(target ${PLI_TARGETS})
     COMMENT "embedding pli_rtplat.bc for ${target}")
   add_custom_target(embedded_rtplat_inc${target_suffix}
     DEPENDS ${CMAKE_BINARY_DIR}/embedded_rtplat${target_suffix}.inc)
+  add_dependencies(pli embedded_rtplat_inc${target_suffix})
 endforeach()
 
 # Default target (host) bitcode for backward compatibility: portable sources

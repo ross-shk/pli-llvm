@@ -6,7 +6,7 @@
 #   - -emit-llvm triple preservation for every supported triple (always)
 #   - link + run for Linux triples: natively for host arch, under qemu-<arch>-static
 #     for cross arches when QEMU + target runtime bitcode are available;
-#     graceful SKIP otherwise (pre-bootstrap follow-up for missing runtime bitcode)
+#     graceful SKIP otherwise (missing toolchain or runtime bitcode).
 #   - Windows/macOS triples: -emit-llvm only (cannot execute under QEMU on Linux CI)
 set -u
 PLI=${PLI:-./build/cmake/pli}
@@ -79,7 +79,7 @@ test_triple() {
       || { echo "FAIL: $triple run (got '$out')"; ok=0; return; }
   else
     # Cross: QEMU user-mode. Link needs embedded target runtime bitcode;
-    # SKIP when not embedded yet (pre-bootstrap follow-up).
+    # SKIP when not embedded (target headers unavailable on this host).
     if ! command -v "$qemu" >/dev/null 2>&1; then
       echo "SKIP: $qemu not installed — cannot run $triple under QEMU"
       return
