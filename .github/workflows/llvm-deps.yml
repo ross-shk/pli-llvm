@@ -73,6 +73,19 @@ jobs:
           echo "ASSET=$ASSET" >> "$GITHUB_ENV"
           echo "DEPS_TAG=$DEPS_TAG" >> "$GITHUB_ENV"
 
+      - name: Guard against clobbering an existing stash asset
+        run: |
+          # The llvm-deps release is versioned by DEPS_TAG (from pins). Reusing
+          # an existing tag re-uploads over the published tarball and silently
+          # breaks every consumer (sha256 mismatch). To rebuild, bump LLVM_VER /
+          # DEPS_TAG in scripts/llvm_static.pins first, then run this workflow.
+          if gh release view "$DEPS_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if gh release view "$DEPS_TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -Fxq "$ASSET"; then
+              echo "::error::Asset $ASSET already exists on release $DEPS_TAG. Bump DEPS_TAG in scripts/llvm_static.pins before rebuilding."
+              exit 1
+            fi
+          fi
+
       - name: Upload stash to llvm-deps release
         uses: softprops/action-gh-release@v2
         with:
