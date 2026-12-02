@@ -27,6 +27,13 @@ if(PLI_LLVM_STATIC_PREFIX)
   list(PREPEND CMAKE_PREFIX_PATH "${PLI_LLVM_STATIC_PREFIX}")
 endif()
 
+# Stub for DIASDK::Diaguids when the DIA SDK is not installed (PDB support
+# unavailable). LLVM's LLVMDebugInfoPDB imported target references it; a stub
+# lets configure+link proceed on dev machines without the DIA SDK.
+if(NOT TARGET DIASDK::Diaguids)
+  add_library(DIASDK::Diaguids INTERFACE IMPORTED)
+endif()
+
 find_package(LLVM REQUIRED CONFIG)
 # Prebuilt LLVM 23 on Windows was compiled with ZLIB, zstd, and LibXml2 support
 # but doesn't ship those libraries. Provide them as linkable targets.
