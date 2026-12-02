@@ -35,7 +35,7 @@ grep -q 'target triple = "arm64-apple-macosx15.0"' "$OUT.llarm" \
 # On macOS CI the host IS Darwin, so the embedded host runtime IS a Darwin
 # blob; skip this check there (cross-compilation from non-Darwin hosts is the
 # real gate).
-if [ ! -e platform/darwin-runtime/arm64/pli_runtime.bc ]; then
+if [ ! -e platform/darwin-runtime/arm64/pli_rtplat.bc ]; then
   case "$(uname -s)" in
     Darwin)
       echo "SKIP: host is Darwin, embedded runtime already targets Darwin" ;;
@@ -53,8 +53,7 @@ if [ ! -e platform/darwin-runtime/arm64/pli_runtime.bc ]; then
 fi
 
 # --- blob-dependent link checks (SKIP pre-bootstrap) -------------------------
-if [ ! -e platform/darwin-runtime/arm64/pli_runtime.bc ] \
-   || [ ! -e platform/darwin-runtime/x86_64/pli_runtime.bc ]; then
+if [ ! -e platform/darwin-runtime/arm64/pli_rtplat.bc ]; then
   echo "SKIP: Darwin runtime blobs not vendored yet (bootstrap on macOS with scripts/gen_darwin_runtime.py)"
   [ "$ok" = 1 ] && echo "PASS macos_cross (blob-independent checks)"
   exit 0

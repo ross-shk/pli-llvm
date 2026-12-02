@@ -37,10 +37,10 @@ void pli_rt_fini(void) {
   rt_flush_file_out();
   rt_flush_stdout();
   if (col > 0) {
-    pli_plat_fputc('\n', stdout);
+    pli_plat_fputc('\n', pli_plat_stdout());
     col = 0;
   }
-  pli_plat_fflush(stdout);
+  pli_plat_fflush(pli_plat_stdout());
   rt_out_unlock();
 }
 

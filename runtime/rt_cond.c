@@ -10,14 +10,14 @@
 
 void pli_signal_error(const char *msg) {
   pli_rt_fini();
-  pli_plat_fprintf(stderr, "ERROR condition raised: %s\n", msg ? msg : "(unspecified)");
+  pli_plat_fprintf(pli_plat_stderr(), "ERROR condition raised: %s\n", msg ? msg : "(unspecified)");
   pli_exit(8);
 }
 
 /* Centralised abort path (Phase 6): flush runtime output, print msg, exit 8. */
 void pli_abort(const char *msg) {
   pli_rt_fini();
-  pli_plat_fprintf(stderr, "%s\n", msg ? msg : "(unspecified)");
+  pli_plat_fprintf(pli_plat_stderr(), "%s\n", msg ? msg : "(unspecified)");
   pli_exit(8);
 }
 
@@ -62,12 +62,8 @@ void rt_pli_on_push(long long key, long long id, void *fn, void *ctx) {
     int cap = st->on_cap ? st->on_cap * 2 : PLI_ON_INIT;
     pli_on_frame *ns =
         (pli_on_frame *)pli_plat_realloc(st->on_stack, (size_t)cap * sizeof *ns);
-    if (!ns) {
-      char msg[96];
-      pli_snprintf(msg, sizeof msg,
-                   "ON stack out of memory for condition key %lld", key);
-      pli_abort(msg);
-    }
+    if (!ns)
+      pli_abort("ON stack out of memory for a condition");
     st->on_stack = ns;
     st->on_cap = cap;
   }
@@ -371,16 +367,16 @@ void pli_conversion(void) {
  * stdout flush keeps the message in source order with list-directed output. */
 void pli_stringrange(void) {
   rt_flush_stdout();
-  pli_plat_fflush(stdout);
-  pli_plat_fprintf(stderr, "STRINGRANGE: substring arguments out of range\n");
+  pli_plat_fflush(pli_plat_stdout());
+  pli_plat_fprintf(pli_plat_stderr(), "STRINGRANGE: substring arguments out of range\n");
 }
 
 /* UNDERFLOW (rule 94; ADR-326): IBM's implicit action is a message and
  * execution continues; the trap lowering has already set the result to 0. */
 void pli_underflow(void) {
   rt_flush_stdout();
-  pli_plat_fflush(stdout);
-  pli_plat_fprintf(stderr, "UNDERFLOW: floating-point result too small\n");
+  pli_plat_fflush(pli_plat_stdout());
+  pli_plat_fprintf(pli_plat_stderr(), "UNDERFLOW: floating-point result too small\n");
 }
 
 /* OVERFLOW (rule 94; ADR-333): IBM's implicit action is a message followed by
@@ -388,8 +384,8 @@ void pli_underflow(void) {
  * the dispatcher runs it; a normal return then raises ERROR from IRGen. */
 void pli_overflow(void) {
   rt_flush_stdout();
-  pli_plat_fflush(stdout);
-  pli_plat_fprintf(stderr, "OVERFLOW: floating-point result too large\n");
+  pli_plat_fflush(pli_plat_stdout());
+  pli_plat_fprintf(pli_plat_stderr(), "OVERFLOW: floating-point result too large\n");
   pli_signal_error("OVERFLOW");
 }
 
@@ -397,8 +393,8 @@ void pli_overflow(void) {
  * A unit that returns normally resumes; this entry is the no-unit path. */
 void pli_fixedoverflow(void) {
   rt_flush_stdout();
-  pli_plat_fflush(stdout);
-  pli_plat_fprintf(stderr, "FIXEDOVERFLOW: decimal result longer than 31 digits\n");
+  pli_plat_fflush(pli_plat_stdout());
+  pli_plat_fprintf(pli_plat_stderr(), "FIXEDOVERFLOW: decimal result longer than 31 digits\n");
   pli_signal_error("FIXEDOVERFLOW");
 }
 
@@ -407,7 +403,7 @@ void pli_fixedoverflow(void) {
  * message followed by the abort. */
 void pli_overflow_error(void) {
   rt_flush_stdout();
-  pli_plat_fflush(stdout);
+  pli_plat_fflush(pli_plat_stdout());
   pli_signal_error("normal return from an OVERFLOW unit");
 }
 

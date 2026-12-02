@@ -211,8 +211,10 @@ void pli_date(char *buf, long long cap) {
   struct tm tmv;
   pli_plat_localtime(&now, &tmv);
   char tmp[16];
-  int n = pli_snprintf(tmp, sizeof tmp, "%04d%02d%02d",
-                   tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+  int n = 0;
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_year + 1900, 4);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_mon + 1, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_mday, 2);
   long long i = 0;
   for (; i < cap && i < n; ++i) buf[i] = tmp[i];
   for (; i < cap; ++i) buf[i] = ' ';
@@ -224,7 +226,10 @@ void pli_time(char *buf, long long cap) {
   struct tm tmv;
   pli_plat_localtime(&now, &tmv);
   char tmp[16];
-  int n = pli_snprintf(tmp, sizeof tmp, "%02d%02d%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+  int n = 0;
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_hour, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_min, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_sec, 2);
   long long i = 0;
   for (; i < cap && i < n; ++i) buf[i] = tmp[i];
   for (; i < cap; ++i) buf[i] = ' ';
@@ -236,9 +241,13 @@ void pli_datetime(char *buf, long long cap) {
   struct tm tmv;
   pli_plat_localtime(&now, &tmv);
   char tmp[32];
-  int n = pli_snprintf(tmp, sizeof tmp, "%04d%02d%02d%02d%02d%02d",
-                       tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-                       tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+  int n = 0;
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_year + 1900, 4);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_mon + 1, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_mday, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_hour, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_min, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_sec, 2);
   long long i = 0;
   for (; i < cap && i < n; ++i) buf[i] = tmp[i];
   for (; i < cap; ++i) buf[i] = ' ';

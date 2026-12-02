@@ -118,8 +118,19 @@ static inline int pli_toupper(int c) {
 long long pli_strtoll(const char *nptr, char **endptr, int base);
 double pli_strtod(const char *nptr, char **endptr);
 
-/* Forward declarations for the internal minimal formatter (rt_stream.c). */
-int pli_snprintf(char *buf, size_t cap, const char *fmt, ...);
+/* Forward declarations for the internal minimal formatters (rt_stream.c).
+ * These are deliberately non-variadic: the portable runtime blob is compiled
+ * once and linked for every target, and clang expands va_arg in the front end
+ * using the build host's ABI (24-byte SysV va_list, 32-byte AArch64, ...).
+ * Keeping va_arg out of the portable blob is what makes it universal. */
+int pli_fmt_i64(char *buf, size_t cap, long long v);
+int pli_fmt_u64(char *buf, size_t cap, unsigned long long v);
+int pli_fmt_int(char *buf, size_t cap, int v);
+int pli_fmt_pad(char *buf, size_t cap, long long v, int width);
+int pli_fmt_float(char *buf, size_t cap, double v);
+int pli_fmt_complex(char *buf, size_t cap, double re, double im);
+int pli_fmt_fixed_prec(char *buf, size_t cap, double v, int prec);
+int pli_fmt_sci_prec(char *buf, size_t cap, double v, int prec);
 
 /* SYSPRINT state. A full implementation tracks page/line/column against
  * LINESIZE and PAGESIZE and raises ENDPAGE; M0 tracks the column only. */

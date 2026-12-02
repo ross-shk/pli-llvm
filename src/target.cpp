@@ -19,6 +19,7 @@ void initializeAllTargets() {
     llvm::InitializeAllAsmParsers();
     llvm::InitializeAllAsmPrinters();
     llvm::InitializeAllTargets();
+    llvm::InitializeAllTargetMCs();
     llvm::InitializeAllDisassemblers();
     llvm::InitializeNativeTarget();
     return true;

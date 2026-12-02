@@ -68,6 +68,10 @@ int pli_plat_fseek(FILE *fp, long long off, int whence);
 long long pli_plat_ftell(FILE *fp);
 int pli_plat_ftruncate(FILE *fp, long long size);
 int pli_plat_fprintf(FILE *fp, const char *fmt, ...);
+/* The standard streams as platform values: `stdout`/`stderr` are variables on
+ * POSIX but macros on Windows, so the portable blob never names them. */
+FILE *pli_plat_stdout(void);
+FILE *pli_plat_stderr(void);
 
 /* --- the tasking model (ADR-234)
  *

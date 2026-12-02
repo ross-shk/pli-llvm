@@ -1,0 +1,18 @@
+# Fully static Linux build + cross-platform runtime blob generation for pli.
+# Debian/Ubuntu glibc base: the pinned static LLVM stash
+# (scripts/fetch_llvm_static.sh) is built for glibc, unlike the Alpine QEMU
+# runner. musl-dev + mingw-w64 headers let one build generate the Linux and
+# Windows platform blobs (ADR-395, ADR-397) instead of needing each host OS.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates cmake curl file git ninja-build \
+      python3 qemu-user-static xz-utils zstd \
+      musl-dev musl-tools zlib1g-dev libzstd-dev \
+      mingw-w64-x86-64-dev gcc-aarch64-linux-gnu \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /work
+ENV PLI_DEFAULT_CMD='sh /work/scripts/build_linux.sh'
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
