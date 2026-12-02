@@ -4,14 +4,21 @@
 # built on the host and mounted in at /work/build/cmake/pli.
 FROM alpine:latest
 RUN apk add --no-cache \
-      qemu-user-static \
+      qemu-aarch64 \
+      qemu-arm \
+      qemu-riscv64 \
+      qemu-x86_64 \
       clang \
       cmake \
       ninja \
       python3 \
       git \
       bash \
-      coreutils
+      coreutils \
+    && ln -sf /usr/bin/qemu-aarch64 /usr/bin/qemu-aarch64-static \
+    && ln -sf /usr/bin/qemu-arm /usr/bin/qemu-arm-static \
+    && ln -sf /usr/bin/qemu-riscv64 /usr/bin/qemu-riscv64-static \
+    && ln -sf /usr/bin/qemu-x86_64 /usr/bin/qemu-x86_64-static
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 WORKDIR /work
