@@ -198,14 +198,14 @@ void pli_in_end(void) { rt_in_unlock(); }
 void rt_flush_stdout(void) {
   rt_out_lock();
   if (rt_stdout_pos > 0) {
-    pli_plat_fwrite(rt_stdout_buf, 1, rt_stdout_pos, stdout);
+    pli_plat_fwrite(rt_stdout_buf, 1, rt_stdout_pos, pli_plat_stdout());
     rt_stdout_pos = 0;
   }
   /* Push the bytes past libc's stdio buffer too: when stdout is redirected
    * to a file or pipe it is block-buffered, so fwrite alone would leave the
    * output stuck until the buffer fills or the program exits. A blocking
    * GET below must not wait on that. */
-  pli_plat_fflush(stdout);
+  pli_plat_fflush(pli_plat_stdout());
   rt_out_unlock();
 }
 
@@ -275,7 +275,7 @@ void rt_put_raw(const char *p, size_t n) {
     rt_stdout_pos += n;
   } else {
     rt_flush_stdout();
-    pli_plat_fwrite(p, 1, n, stdout);
+    pli_plat_fwrite(p, 1, n, pli_plat_stdout());
   }
   rt_col += (int)n;
 }
@@ -401,7 +401,7 @@ void pli_display_char(const char *p, long long len) {
 }
 void pli_display_fixed(long long v) {
   char buf[32];
-  int n = pli_snprintf(buf, sizeof buf, "%lld", v);
+  int n = pli_fmt_i64(buf, sizeof buf, v);
   rt_out_lock();
   display_begin();
   rt_put_raw(buf, (size_t)n);
@@ -410,7 +410,7 @@ void pli_display_fixed(long long v) {
 }
 void pli_display_float(double v) {
   char buf[64];
-  int n = pli_snprintf(buf, sizeof buf, "%.6g", v);
+  int n = pli_fmt_float(buf, sizeof buf, v);
   rt_out_lock();
   display_begin();
   rt_put_raw(buf, (size_t)n);
@@ -443,7 +443,7 @@ void pli_display_bit_string(const char *p, long long len) {
 }
 void pli_display_complex(double re, double im) {
   char buf[128];
-  int n = pli_snprintf(buf, sizeof buf, "%.6g%+.6gI", re, im);
+  int n = pli_fmt_complex(buf, sizeof buf, re, im);
   rt_out_lock();
   display_begin();
   rt_put_raw(buf, (size_t)n);
@@ -453,7 +453,7 @@ void pli_display_complex(double re, double im) {
 
 void pli_put_list_fixed(long long v) {
   char buf[32];
-  int n = pli_snprintf(buf, sizeof buf, "%lld", v);
+  int n = pli_fmt_i64(buf, sizeof buf, v);
   rt_out_lock();
   separate();
   rt_put_raw(buf, (size_t)n);
@@ -463,7 +463,7 @@ void pli_put_list_fixed(long long v) {
 /* CHAR(fixed): decimal image of v, blank-padded to dstcap. */
 void pli_char_of_fixed(char *dst, long long dstcap, long long v) {
   char tmp[24];
-  int n = pli_snprintf(tmp, sizeof tmp, "%lld", v);
+  int n = pli_fmt_i64(tmp, sizeof tmp, v);
   long long i = 0;
   for (; i < n && i < dstcap; ++i)
     dst[i] = tmp[i];
@@ -475,7 +475,7 @@ void pli_char_of_fixed(char *dst, long long dstcap, long long v) {
  * blank-padded to dstcap. */
 void pli_char_of_float(char *dst, long long dstcap, double x) {
   char tmp[48];
-  int n = pli_snprintf(tmp, sizeof tmp, "%.6g", x);
+  int n = pli_fmt_float(tmp, sizeof tmp, x);
   long long i = 0;
   while (i < n && i < dstcap) {
     dst[i] = tmp[i];
@@ -489,7 +489,7 @@ void pli_char_of_float(char *dst, long long dstcap, double x) {
  * dstcap. Same readable %.6g rendering as PUT LIST of a complex value. */
 void pli_char_of_complex(char *dst, long long dstcap, double re, double im) {
   char tmp[64];
-  int n = pli_snprintf(tmp, sizeof tmp, "%.6g%+.6gI", re, im);
+  int n = pli_fmt_complex(tmp, sizeof tmp, re, im);
   long long i = 0;
   while (i < n && i < dstcap) {
     dst[i] = tmp[i];
@@ -606,7 +606,7 @@ long long pli_fixed_of_float(double x) {
 
 /* Write the decimal digits of an unsigned magnitude into buf (at most 20
  * digits) and return the count. */
-static size_t pli_fmt_u64(char *buf, unsigned long long v) {
+static size_t fmt_unsigned_digits(char *buf, unsigned long long v) {
   char tmp[20];
   int n = 0;
   if (v == 0)
@@ -649,7 +649,7 @@ void rt_format_decfixed(char *buf, size_t cap, long long v, long long q) {
     for (long long i = 0; i < abs_q; ++i)
       factor *= 10;
     char digits[24];
-    size_t n = pli_fmt_u64(digits, mag * factor);
+    size_t n = fmt_unsigned_digits(digits, mag * factor);
     for (size_t i = 0; i < n && room > 1; ++i) {
       *p++ = digits[i];
       --room;
@@ -662,7 +662,7 @@ void rt_format_decfixed(char *buf, size_t cap, long long v, long long q) {
     for (long long i = 0; i < fdigits; ++i)
       factor *= 10;
     char digits[24];
-    size_t n = pli_fmt_u64(digits, mag / factor);
+    size_t n = fmt_unsigned_digits(digits, mag / factor);
     for (size_t i = 0; i < n && room > 1; ++i) {
       *p++ = digits[i];
       --room;
@@ -811,7 +811,7 @@ static unsigned long long pli_shr128(PliU128 v, int scale) {
 static size_t format_fixed_scaled(char *buf, size_t cap, long long v, long long scale) {
   char *p = buf;
   if (scale == 0)  /* no scaling */
-    return (size_t)pli_snprintf(buf, cap, "%lld", v);
+    return (size_t)pli_fmt_i64(buf, cap, v);
   
   if (scale < 0) {
     /* Negative scale: stored value v represents logical v * 2^|scale|.
@@ -823,7 +823,7 @@ static size_t format_fixed_scaled(char *buf, size_t cap, long long v, long long 
     if (v < 0) {
       *p++ = '-';
     }
-    int n = pli_snprintf(p, cap - (size_t)(p - buf), "%llu", mag * factor);
+    int n = pli_fmt_u64(p, cap - (size_t)(p - buf), mag * factor);
     return (size_t)(p - buf + n);
   }
   
@@ -832,7 +832,7 @@ static size_t format_fixed_scaled(char *buf, size_t cap, long long v, long long 
   if (scale > 62) scale = 62;
   if (v < 0) { *p++ = '-'; v = -v; }
   unsigned long long factor = 1ULL << (unsigned)scale;  /* 2^scale */
-  int n = pli_snprintf(p, cap - (size_t)(p - buf), "%lld", v / (long long)factor);
+  int n = pli_fmt_i64(p, cap - (size_t)(p - buf), v / (long long)factor);
   p += n;
   unsigned long long rem = (unsigned long long)v % factor;
   if (rem != 0) {
@@ -881,7 +881,7 @@ void pli_display_fixed_scaled(long long v, long long scale) {
 void pli_put_list_float(double v) {
   char buf[64];
   /* PL/I would use E-format for FLOAT; %.6g keeps the wireframe readable. */
-  int n = pli_snprintf(buf, sizeof buf, "%.6g", v);
+  int n = pli_fmt_float(buf, sizeof buf, v);
   rt_out_lock();
   separate();
   rt_put_raw(buf, (size_t)n);
@@ -914,7 +914,7 @@ void pli_put_list_bit_string(const char *p, long long len) {
 /* Complex output (CM5, ADR-085): real part, sign, imaginary magnitude, I. */
 void pli_put_list_complex(double re, double im) {
   char buf[128];
-  int n = pli_snprintf(buf, sizeof buf, "%.6g%+.6gI", re, im);
+  int n = pli_fmt_complex(buf, sizeof buf, re, im);
   rt_out_lock();
   separate();
   rt_put_raw(buf, (size_t)n);
@@ -943,19 +943,24 @@ void pli_put_data_end(void) {
 }
 
 /* ---------------------------------------------------------------------------
- * Ported minimal formatter (runtime-reduction plan, Phase 3).
+ * Ported minimal formatters (runtime-reduction plan, Phase 3).
  *
- * A small snprintf supporting exactly the conversions the runtime emits:
- *   %d %lld            signed decimal (int / long long)
- *   %0*lld %04d %02d   zero-padded to a fixed width (numeric or '*')
- *   %f %.6f %.*f       fixed-point, optional precision
+ * These cover exactly the conversions the runtime emits:
+ *   %lld %d            signed decimal (i64 / int)
+ *   %llu               unsigned decimal
+ *   %04d %02d          zero-padded to a fixed width
+ *   %f %.*f            fixed-point, optional precision
  *   %e %.*e            scientific (d.ddde±XX)
  *   %g %.6g %+.6g      general: %f/%e chosen by magnitude, trailing zeros
  *                      stripped; '+' flag for the complex-image sign
- *   %s %c              (unused, provided for completeness)
- * No %p/%n/%a/%u/%zu, no locale, no left/right space padding beyond '0'.
- * Returns the would-be length (snprintf semantics); writes at most cap-1
- * characters plus the NUL terminator.
+ * No %s/%c/%p/%n/%a/%u/%zu, no locale, no left/right space padding beyond '0'.
+ * Each entry point returns the would-be length (snprintf semantics) and writes
+ * at most cap-1 characters plus the NUL terminator.
+ *
+ * They are deliberately non-variadic. The portable blob is built once and
+ * linked for every target; clang expands va_arg in the front end against the
+ * *build host* ABI, so a variadic formatter would bake a 24-byte SysV va_list
+ * (or 8-byte Windows one) into AArch64 output and corrupt the integer path.
  * ------------------------------------------------------------------------- */
 
 typedef struct {
@@ -997,6 +1002,24 @@ static void fmt_int(Fmt *f, long long v, int width, int zero) {
     fpad_(f, ' ', (size_t)pad);
   if (sign)
     fputc_(f, '-');
+  if (zero)
+    fpad_(f, '0', (size_t)pad);
+  while (n)
+    fputc_(f, tmp[--n]);
+}
+
+static void fmt_uint(Fmt *f, unsigned long long u, int width, int zero) {
+  char tmp[24];
+  int n = 0;
+  do {
+    tmp[n++] = (char)('0' + u % 10);
+    u /= 10;
+  } while (u);
+  int pad = width - n;
+  if (pad < 0)
+    pad = 0;
+  if (!zero)
+    fpad_(f, ' ', (size_t)pad);
   if (zero)
     fpad_(f, '0', (size_t)pad);
   while (n)
@@ -1221,7 +1244,7 @@ static void fmt_gen(Fmt *f, double v, int P) {
 }
 
 /* Out of line: these three carry the infinity guard, and inlining them into
- * the shared pli_vsnprintf grows the function that the integer output path
+ * the shared formatters grows the function that the integer output path
  * also runs through (measured +4.9% on benchmarks/io_throughput.pli). */
 #if defined(_MSC_VER)
 #define PLI_NOINLINE __declspec(noinline)
@@ -1289,118 +1312,59 @@ PLI_NOINLINE static void fmt_gen_signed(Fmt *f, double v, int P, int plus) {
   fmt_gen(f, v, P);
 }
 
-int pli_vsnprintf(char *buf, size_t cap, const char *fmt, va_list ap) {
-  Fmt f;
-  f.buf = buf;
-  f.cap = cap;
-  f.len = 0;
-  const char *p = fmt;
-  while (*p) {
-    if (*p != '%') {
-      fputc_(&f, *p++);
-      continue;
-    }
-    ++p;
-    if (*p == '%') {
-      fputc_(&f, '%');
-      ++p;
-      continue;
-    }
-    int zero = 0, plus = 0;
-    for (;;) {
-      if (*p == '0') {
-        zero = 1;
-        ++p;
-      } else if (*p == '+') {
-        plus = 1;
-        ++p;
-      } else {
-        break;
-      }
-    }
-    int width = 0;
-    if (*p == '*') {
-      width = va_arg(ap, int);
-      ++p;
-    } else {
-      while (*p >= '0' && *p <= '9')
-        width = width * 10 + (*p++ - '0');
-    }
-    int prec = -1;
-    if (*p == '.') {
-      ++p;
-      if (*p == '*') {
-        prec = va_arg(ap, int);
-        ++p;
-      } else {
-        prec = 0;
-        while (*p >= '0' && *p <= '9')
-          prec = prec * 10 + (*p++ - '0');
-      }
-    }
-    char conv = *p++;
-    int llong = 0;
-    if (conv == 'l' && *p == 'l') {
-      llong = 1;
-      ++p;
-      conv = *p++;
-    }
-    switch (conv) {
-    case 'd':
-    case 'i': {
-      long long iv = llong ? va_arg(ap, long long) : va_arg(ap, int);
-      fmt_int(&f, iv, width, zero);
-      break;
-    }
-    case 'f': {
-      double dv = va_arg(ap, double);
-      if (prec < 0)
-        prec = 6;
-      fmt_fixed_signed(&f, dv, prec, plus);
-      break;
-    }
-    case 'e': {
-      double dv = va_arg(ap, double);
-      if (prec < 0)
-        prec = 6;
-      fmt_sci_signed(&f, dv, prec, plus);
-      break;
-    }
-    case 'g': {
-      double dv = va_arg(ap, double);
-      if (prec < 0)
-        prec = 6;
-      fmt_gen_signed(&f, dv, prec, plus);
-      break;
-    }
-    case 's': {
-      const char *s2 = va_arg(ap, const char *);
-      fputs_(&f, s2, pli_strlen(s2));
-      break;
-    }
-    case 'c':
-      fputc_(&f, (char)va_arg(ap, int));
-      break;
-    default:
-      fputc_(&f, conv);
-      break;
-    }
-  }
-  if (cap > 0) {
-    if (f.len < cap)
-      buf[f.len] = '\0';
-    else
-      buf[cap - 1] = '\0';
-  }
-  return (int)f.len;
+/* NUL-terminate with snprintf semantics and return the would-be length. */
+static int fmt_finish(Fmt *f) {
+  if (f->cap > 0)
+    f->buf[f->len < f->cap ? f->len : f->cap - 1] = '\0';
+  return (int)f->len;
 }
 
-int pli_snprintf(char *buf, size_t cap, const char *fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  int n = pli_vsnprintf(buf, cap, fmt, ap);
-  va_end(ap);
-  return n;
+int pli_fmt_i64(char *buf, size_t cap, long long v) {
+  Fmt f = {buf, cap, 0};
+  fmt_int(&f, v, 0, 0);
+  return fmt_finish(&f);
+}
+
+int pli_fmt_u64(char *buf, size_t cap, unsigned long long v) {
+  Fmt f = {buf, cap, 0};
+  fmt_uint(&f, v, 0, 0);
+  return fmt_finish(&f);
+}
+
+int pli_fmt_int(char *buf, size_t cap, int v) {
+  return pli_fmt_i64(buf, cap, v);
+}
+
+int pli_fmt_pad(char *buf, size_t cap, long long v, int width) {
+  Fmt f = {buf, cap, 0};
+  fmt_int(&f, v, width, 1);
+  return fmt_finish(&f);
+}
+
+int pli_fmt_float(char *buf, size_t cap, double v) {
+  Fmt f = {buf, cap, 0};
+  fmt_gen_signed(&f, v, 6, 0);
+  return fmt_finish(&f);
+}
+
+int pli_fmt_complex(char *buf, size_t cap, double re, double im) {
+  Fmt f = {buf, cap, 0};
+  fmt_gen_signed(&f, re, 6, 0);
+  fmt_gen_signed(&f, im, 6, 1);
+  fputc_(&f, 'I');
+  return fmt_finish(&f);
+}
+
+int pli_fmt_fixed_prec(char *buf, size_t cap, double v, int prec) {
+  Fmt f = {buf, cap, 0};
+  fmt_fixed_signed(&f, v, prec, 0);
+  return fmt_finish(&f);
+}
+
+int pli_fmt_sci_prec(char *buf, size_t cap, double v, int prec) {
+  Fmt f = {buf, cap, 0};
+  fmt_sci_signed(&f, v, prec, 0);
+  return fmt_finish(&f);
 }
 
 /* Assignment to CHARACTER(n) NONVARYING: truncate or pad with blanks. */

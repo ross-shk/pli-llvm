@@ -106,6 +106,9 @@ int pli_plat_fprintf(FILE *fp, const char *fmt, ...) {
   va_end(ap);
   return n;
 }
+/* Standard streams: POSIX exports them as globals, Windows as macros. */
+FILE *pli_plat_stdout(void) { return stdout; }
+FILE *pli_plat_stderr(void) { return stderr; }
 
 /* --- the tasking model (ADR-234): the environment, the machine, the clock */
 const char *pli_plat_getenv(const char *name) {

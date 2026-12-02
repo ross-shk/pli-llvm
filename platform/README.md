@@ -30,6 +30,19 @@ for arches the host cannot run natively.
 |---|---|---|---|---|
 | `docker/Dockerfile.qemu-test` | Alpine | `qemu-user-static` | `x86_64`, `aarch64`, `arm`, `riscv64` (musl + gnu) | `docker/run-cross-test.sh qemu-cross` |
 
+The static-musl `pli` itself, including the Linux and Windows platform blobs,
+is built in `docker/Dockerfile.linux-build` (Ubuntu with musl and MinGW
+headers). The build output persists on the host:
+
+```bash
+sh docker/run-cross-test.sh linux-build                  # build/linux/pli
+PLI_BIN=build/linux/pli sh docker/run-cross-test.sh smoke-cross
+```
+
+`smoke-cross` links `examples/smoke_test.pli` for every embedded triple, runs
+the Linux binaries natively or under QEMU, and SKIPs triples whose blob is not
+in the build. Run a Windows `.exe` with `docker/run-cross-test.sh wine-run <exe>`.
+
 CI runs `tests/driver/qemu_cross.sh` directly on ubuntu-latest (`apt-get install qemu-user-static`), not in Docker. The test covers every runtime-supported platform from `src/embedded_runtime.cpp`:
 
 - **Linux musl** (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`): `-emit-llvm` triple preservation + link+run (native for host arch, QEMU for cross arch; musl reuses the gnu Linux platform blob per arch+OS, embedded on the first build when target headers are present).

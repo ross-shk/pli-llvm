@@ -550,8 +550,6 @@ static bool compileOne(Preprocessor& preprocessor, const std::string& input, std
         return false;
       }
       *outObj = memPath;
-      if (verbose)
-        std::cerr << "pli: emitted object in-memory -> " << memPath << "\n";
     } else {
       // -c: real object file next to the source (or named by -o).
       llvm::raw_fd_ostream os(objPath.string(), ec, llvm::sys::fs::OF_None);
@@ -570,8 +568,6 @@ static bool compileOne(Preprocessor& preprocessor, const std::string& input, std
         std::cerr << "pli: emit failed (" << emErr << ")\n";
         return false;
       }
-      if (verbose)
-        std::cerr << "pli: emitted " << objPath.string() << " in-process\n";
     }
     if (keepLL) {
       llvm::raw_fd_ostream llOs((keepLLDir / (base + ".ll")).string(), ec, llvm::sys::fs::OF_None);

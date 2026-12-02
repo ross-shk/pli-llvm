@@ -1147,6 +1147,36 @@ add_custom_command(
 add_custom_target(embedded_runtime_inc_default DEPENDS ${CMAKE_BINARY_DIR}/embedded_runtime.inc ${CMAKE_BINARY_DIR}/embedded_rtplat.inc)
 add_dependencies(pli embedded_runtime_inc_default)
 
+# gs_stubs.o satisfies compiler-rt's __security_cookie references in Windows
+# user-program links. Generate it on every host that can link COFF: clang-cl
+# /Zl on Windows (no MinGW headers needed), the cross clang otherwise. A
+# Linux/macOS build with the Windows platform blob must embed it too, or the
+# MinGW link recipe reports an incomplete sysroot (ADR-395).
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(PLI_GENERATE_GS_STUBS ON)
+  add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/gs_stubs.o
+    COMMAND ${CMAKE_C_COMPILER} -c ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
+            -o ${CMAKE_BINARY_DIR}/gs_stubs.o /Zl
+    DEPENDS ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
+    COMMENT "Compiling GS cookie stubs")
+elseif(PLI_HAVE_WINDOWS_X86_64_RUNTIME)
+  set(PLI_GENERATE_GS_STUBS ON)
+  add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/gs_stubs.o
+    COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -target x86_64-pc-windows-gnu -c
+            ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
+            -o ${CMAKE_BINARY_DIR}/gs_stubs.o
+    DEPENDS ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
+    COMMENT "Compiling GS cookie stubs (windows-gnu)")
+else()
+  set(PLI_GENERATE_GS_STUBS OFF)
+endif()
+if(PLI_GENERATE_GS_STUBS)
+  add_custom_target(gs_stubs_target DEPENDS ${CMAKE_BINARY_DIR}/gs_stubs.o)
+  add_dependencies(pli gs_stubs_target)
+endif()
+
 # Embedded link sysroots (ADR-227/ADR-395: single-binary cross compiler).
 # All three OS families' link sysroots are embedded in every build:
 #   musl (ELF, multi-arch: x86_64 + aarch64) under platform/linux-musl/<arch>/
@@ -1185,7 +1215,7 @@ set(_mingw_files crt2.o crtbegin.o crtend.o fltused.o chkstk.o
     libgcc.a libkernel32.a libmsvcrt.a libmingw32.a libmingwex.a
     libmoldname.a libucrt.a libadvapi32.a libshell32.a libuser32.a
     libws2_32.a)
-if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+if(PLI_GENERATE_GS_STUBS)
   list(APPEND _mingw_files gs_stubs.o)
 endif()
 foreach(f ${_mingw_files})
@@ -1195,8 +1225,9 @@ foreach(f ${_mingw_files})
     set(_src "${_mingw_dir}/${f}")
   endif()
   # gs_stubs.o is build-generated (doesn't exist at configure time); always
-  # embed it on Windows and make the embed command depend on it.
-  if(EXISTS "${_src}" OR (f STREQUAL "gs_stubs.o" AND CMAKE_SYSTEM_NAME STREQUAL "Windows"))
+  # embed it when this build can generate it and make the embed command
+  # depend on it.
+  if(EXISTS "${_src}" OR (f STREQUAL "gs_stubs.o" AND PLI_GENERATE_GS_STUBS))
     list(APPEND PLI_SYSROOT_EMBED_ARGS "${f}=${_src}")
     list(APPEND PLI_SYSROOT_ABS "${_src}")
     string(REGEX REPLACE "[^0-9A-Za-z]+" "_" _stem "${f}")
@@ -1226,18 +1257,6 @@ if(NOT "${PLI_SYSROOT_MISSING}" STREQUAL "")
   message(WARNING "link sysroot incomplete (missing: ${PLI_SYSROOT_MISSING})")
 endif()
 
-# gs_stubs.o is build-generated on Windows hosts (clang-cl /Zl).
-if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-  add_custom_command(
-    OUTPUT ${CMAKE_BINARY_DIR}/gs_stubs.o
-    COMMAND ${CMAKE_C_COMPILER} -c ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
-            -o ${CMAKE_BINARY_DIR}/gs_stubs.o /Zl
-    DEPENDS ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
-    COMMENT "Compiling GS cookie stubs")
-  add_custom_target(gs_stubs_target DEPENDS ${CMAKE_BINARY_DIR}/gs_stubs.o)
-  add_dependencies(pli gs_stubs_target)
-endif()
-
 add_custom_command(
   OUTPUT ${CMAKE_BINARY_DIR}/embedded_sysroot.inc ${PLI_SYSROOT_GEN_CPPS}
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/gen_sysroot_embed.py
@@ -1249,9 +1268,9 @@ add_custom_command(
 add_custom_target(embedded_sysroot_inc
   DEPENDS ${CMAKE_BINARY_DIR}/embedded_sysroot.inc ${PLI_SYSROOT_GEN_CPPS})
 add_dependencies(pli embedded_sysroot_inc)
-# gs_stubs.o is build-generated on Windows; ensure it exists before the
-# sysroot embed command runs (gen_sysroot_embed.py reads it at gen time).
-if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+# gs_stubs.o is build-generated; ensure it exists before the sysroot embed
+# command runs (gen_sysroot_embed.py reads it at gen time).
+if(PLI_GENERATE_GS_STUBS)
   add_dependencies(embedded_sysroot_inc gs_stubs_target)
 endif()
 target_sources(pli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/embedded_sysroot.cpp

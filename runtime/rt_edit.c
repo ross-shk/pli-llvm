@@ -3,7 +3,7 @@
 /* rt_edit.c — PL/I runtime library (pli_runtime): edit-directed PUT/GET. */
 /* Split from pli_rt.c; pli_rt.h + pli_rt_abi.def stay the single ABI source. */
 #include "pli_rt.h"
-/* Output routes through rt_put_raw and pli_snprintf; no direct
+/* Output routes through rt_put_raw and the pli_fmt_* helpers; no direct
  * stdio use remains, so no system header is included here. */
 
 static int pic_digit_class(char c);  /* forward: used before definition */
@@ -120,7 +120,7 @@ void pli_put_edit_float(double v, long long w, long long d) {
   if (d < 0) d = 0;
   if (d > 60) d = 60;
   char buf[128];
-  int n = pli_snprintf(buf, sizeof buf, "%.*f", (int)d, v);
+  int n = pli_fmt_fixed_prec(buf, sizeof buf, v, (int)d);
   rt_out_lock();
   put_field(buf, (size_t)n, w);
   rt_out_unlock();
@@ -144,7 +144,7 @@ void pli_put_edit_float_e(double v, long long w, long long d) {
   if (d < 0) d = 0;
   if (d > 60) d = 60;
   char tmp[128];
-  pli_snprintf(tmp, sizeof tmp, "%.*e", (int)d, v);
+  pli_fmt_sci_prec(tmp, sizeof tmp, v, (int)d);
   char buf[128];
   char *p = buf;
   const char *q = tmp;
@@ -166,7 +166,7 @@ void pli_put_edit_float_e(double v, long long w, long long d) {
   *p++ = 'E';
   *p++ = neg ? '-' : '+';
   if (ex < 10) *p++ = '0';
-  p += pli_snprintf(p, (size_t)(buf + sizeof buf - p), "%d", ex);
+  p += pli_fmt_int(p, (size_t)(buf + sizeof buf - p), ex);
   put_field(buf, (size_t)(p - buf), w);
   rt_out_unlock();
 }

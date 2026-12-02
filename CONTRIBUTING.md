@@ -15,6 +15,15 @@ cmake --build build/cmake -j$(nproc)        # build/cmake/pli (runtime embedded)
 ctest --test-dir build/cmake              # compile, run, diff every tests/*/*.pli
 ```
 
+On Windows, the same Linux build (static musl `pli` plus the Linux and
+Windows platform blobs) can be produced in the build container without a
+Linux host:
+
+```bash
+sh docker/run-cross-test.sh linux-build   # build/linux/pli, LLVM prefix cached
+PLI_BIN=build/linux/pli sh docker/run-cross-test.sh qemu-cross
+```
+
 ```pwsh
 # Windows (clang-cl + lld-link), from a Developer PowerShell for VS 2022.
 # One command does everything (vcvars, mt.exe pin, fetch stash, zlib staging,
@@ -81,6 +90,7 @@ Break these and the design breaks:
 5. **`IRGen` is the only place that knows about LLVM.** Parser and sema must stay backend-agnostic; `IRGen` uses the LLVM C++ API (ADR-002).
 6. **Layer separation**: lexing knows no grammar, parsing knows no types, sema knows no LLVM, codegen adds no diagnostics that sema could have made.
 7. **Deviations get written down** — ADR or an explicit note in the docs, plus a diagnostic where the user could be surprised.
+8. **No external dependencies** — `pli` and every executable it emits are statically linked and run on a bare OS with no host toolchain, compiler-rt, or installed LLVM. The embedded link sysroot (ADR-227, ADR-395) is the only link input; the runtime is one portable blob plus per-target platform blobs (ADR-397).
 
 ## Worked example — a real fix
 
