@@ -214,6 +214,13 @@ void pli_file_close(long long slot) {
     pli_plat_fclose(rt_pli_files[slot]);
     rt_pli_files[slot] = NULL;
   }
+  /* If the closed file was the currently selected output target, clear the
+   * stream routing so a later PUT STRING (or any non-file output) does not
+   * write to a dangling FILE*. */
+  if (rt_cur_file_slot == (int)slot) {
+    rt_out_f = NULL;
+    rt_cur_file_slot = -1;
+  }
   kix_reset(slot);
 }
 
