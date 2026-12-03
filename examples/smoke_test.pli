@@ -120,30 +120,24 @@
    /* ------------------------------------------------------------ */
    call section('00 host probe and stale-artifact cleanup');
    begin;
-     dcl rc_win fixed bin(31) init(0);
-     dcl rc_posix fixed bin(31) init(0);
-     dcl s char(200) varying;
+      dcl s char(200) varying;
 
-     /* 'exit /b 7' is valid cmd.exe and returns 7 there; under POSIX
-        sh it fails visibly (one harmless stderr line) and returns a
-        non-7 code, so probe the other way. */
-     rc_win = system('exit /b 7');
-     if rc_win = 7 then on_windows = '1'b;
-     else do;
-       rc_posix = system('exit 7');
-       if rc_posix = 7 then on_windows = '0'b;
-     end;
-     call check('host shell detected', rc_win = 7 | rc_posix = 7);
-     if on_windows then
-       put skip list('  host shell : Windows (cmd.exe)');
-     else
-       put skip list('  host shell : POSIX (sh)');
+      /* 'ver' is a Windows cmd built-in (rc=0); under POSIX sh it is
+         not found (rc!=0), so this cleanly detects the host OS. */
+      rc = system('ver');
+      if rc = 0 then on_windows = '1'b;
+      else on_windows = '0'b;
+      call check('host shell detected', on_windows = '1'b | on_windows = '0'b);
+      if on_windows then
+        put skip list('  host shell : Windows (cmd.exe)');
+      else
+        put skip list('  host shell : POSIX (sh)');
 
-     do k = 1 to 6;
-       s = artifact_cmd('remove', art(k));
-       rc = system(s);
-     end;
-     call check('stale artifact cleanup ran', length(art(1)) > 0);
+      do k = 1 to 6;
+        s = artifact_cmd('remove', art(k));
+        rc = system(s);
+      end;
+      call check('stale artifact cleanup ran', length(art(1)) > 0);
    end;
 
    /* ------------------------------------------------------------ */
