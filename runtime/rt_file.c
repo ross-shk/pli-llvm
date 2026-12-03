@@ -17,6 +17,10 @@ static void kix_reset(long long slot);
 
 void pli_string_put_open(char *buf, long long cap) {
   rt_out_lock();
+  /* STRING output is independent of any file currently selected for output.
+   * Clear stale routing so PUT STRING never writes to a closed FILE*. */
+  rt_out_f = NULL;
+  rt_cur_file_slot = -1;
   rt_out_buf = buf;
   rt_out_cap = (size_t)cap;
   rt_out_len = 0;
@@ -41,6 +45,9 @@ long long pli_string_put_close(char *buf, long long cap) {
 /* STRING (rule 105) GET: read list-directed input from buf (len bytes). */
 void pli_string_get_open(char *buf, long long len) {
   rt_in_lock();
+  /* STRING input is independent of any file currently selected for input.
+   * Clear stale routing so GET STRING never reads from a closed FILE*. */
+  rt_select_input(NULL);
   rt_in_buf = buf;
   rt_in_len = (size_t)len;
   rt_in_pos = 0;
@@ -211,6 +218,10 @@ void pli_file_close(long long slot) {
     kix_save(slot);
   if (rt_pli_files[slot]) {
     rt_file_out_detach(rt_pli_files[slot]);
+    /* Reset rt_in_f if this slot is the current input target, so a later
+     * GET STRING (or any non-file input) does not read from a closed FILE*. */
+    if (rt_in_f == rt_pli_files[slot])
+      rt_select_input(NULL);
     pli_plat_fclose(rt_pli_files[slot]);
     rt_pli_files[slot] = NULL;
   }
