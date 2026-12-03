@@ -4687,15 +4687,24 @@ bool IRGen::linkRuntimeBitcode() {
     std::unique_ptr<llvm::Module> plat =
         pli::loadPlatformModule(ctx_, llvm::Triple(triple_), platformBc_, platErr);
     if (!plat) {
-      d_.error({},
-               "internal error: " +
-                   (platErr.empty() ? "no embedded platform runtime for target '" + triple_ + "'"
-                                    : platErr),
-               "");
+      if (!platErr.empty()) {
+        d_.error({}, "internal error: " + platErr, "");
+      } else {
+        // A missing cross-platform blob is a build configuration fact, not a
+        // compiler bug: the host build skipped that target's platform TU.
+        d_.error({}, "no embedded platform runtime for target '" + triple_ +
+                         "' (rebuild pli on a host with this target's headers, or pass "
+                         "--rt-platform)",
+                 "");
+      }
       return false;
     }
     if (!mod_.getDataLayoutStr().empty())
       plat->setDataLayout(mod_.getDataLayoutStr());
+    // Override the platform blob's triple so it matches the link-time target:
+    // the vendored Linux blob (x86_64-unknown-linux-gnu) must link into
+    // musl/gnu/etc. targets without a triple mismatch in the bitcode linker.
+    plat->setTargetTriple(llvm::Triple(triple_));
     if (llvm::Linker::linkModules(mod_, std::move(plat), llvm::Linker::None)) {
       d_.error({}, "internal error: linking the platform runtime into the module failed", "");
       return false;

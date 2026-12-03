@@ -394,6 +394,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   if(_pli_vc_include)
     list(APPEND _pli_include_dirs "${_pli_vc_include}")
     list(APPEND _pli_isystem_flags -isystem "${_pli_vc_include}")
+    # The matching link libraries must come from the same toolset. Pairing a
+    # newer MSVC STL header set with older CRT libs breaks constexpr mutexes
+    # during static init (pli.exe access violation at startup).
+    get_filename_component(_pli_vc_toolset_dir "${_pli_vc_include}" DIRECTORY)
   endif()
   if(_pli_windows_sdk_um)
     list(APPEND _pli_include_dirs "${_pli_windows_sdk_um}")
@@ -527,6 +531,15 @@ foreach(_cross_target IN ITEMS
     endif()
   endif()
 endforeach()
+# Vendored fallback: always embed the Linux x86_64 platform blob so
+# cross-compilation to Linux works from hosts without Linux system headers
+# (e.g. Windows, where clang -target x86_64-linux-gnu cannot find <stdio.h>).
+# The prebuilt bitcode lives at
+# runtime/platform/posix/vendored/x86_64-unknown-linux-gnu/pli_rtplat.bc.
+if(NOT PLI_HAVE_LINUX_X86_64_RUNTIME)
+  set(PLI_HAVE_LINUX_X86_64_RUNTIME 1)
+  set(PLI_USE_VENDORED_LINUX_X86_64_RUNTIME 1)
+endif()
 
 target_compile_definitions(pli PRIVATE
   PLI_VERSION="${PLI_VERSION}"
@@ -806,15 +819,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang
   target_link_options(pli PRIVATE /DEFAULTLIB:libcmt.lib)
   # lld-link (COFF) doesn't read the LIB env var; pass the VC and Windows SDK
   # lib dirs explicitly so libcpmt.lib and kernel32.lib etc. are found.
-  if(DEFINED ENV{VCToolsInstallDir})
+  if(_pli_vc_toolset_dir AND EXISTS "${_pli_vc_toolset_dir}/lib/x64")
+    # Use the libs from the same toolset as the selected headers.
+    target_link_directories(pli PRIVATE "${_pli_vc_toolset_dir}/lib/x64")
+  elseif(DEFINED ENV{VCToolsInstallDir} AND EXISTS "$ENV{VCToolsInstallDir}/lib/x64")
     target_link_directories(pli PRIVATE "$ENV{VCToolsInstallDir}/lib/x64")
   else()
-    # Fallback: locate the MSVC toolset lib dir directly (e.g. when the
-    # developer shell hasn't set VCToolsInstallDir).
-    file(GLOB _vc_toolset_dirs "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/*/lib/x64")
-    if(_vc_toolset_dirs)
-      list(GET _vc_toolset_dirs 0 _vc_lib_dir)
-      target_link_directories(pli PRIVATE "${_vc_lib_dir}")
+    # Fallback: pick the newest installed toolset, not the first glob result.
+    file(GLOB _vc_toolset_dirs
+      "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/*/lib/x64"
+      "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/*/lib/x64")
+    set(_vc_best "")
+    foreach(_vc_lib_dir ${_vc_toolset_dirs})
+      # .../<version>/lib/x64 -> <version>
+      get_filename_component(_vc_ver "${_vc_lib_dir}" DIRECTORY)
+      get_filename_component(_vc_ver "${_vc_ver}" DIRECTORY)
+      get_filename_component(_vc_ver "${_vc_ver}" NAME)
+      if(NOT _vc_best OR _vc_ver VERSION_GREATER _vc_best_ver)
+        set(_vc_best "${_vc_lib_dir}")
+        set(_vc_best_ver "${_vc_ver}")
+      endif()
+    endforeach()
+    if(_vc_best)
+      target_link_directories(pli PRIVATE "${_vc_best}")
     endif()
   endif()
   # Force inclusion of embedded runtime symbols (otherwise lld-link drops them
@@ -1020,8 +1047,9 @@ foreach(target ${PLI_TARGETS})
   set(TARGET_BC_DIR ${CMAKE_BINARY_DIR}/bc/${target})
   set(TARGET_PLAT_BCS "")
   # Cross-target bitcode requires the target's system headers (stdio.h, ...).
-  # On hosts without them (e.g. Windows dev machines), skip compilation and
-  # leave any existing stub .inc in place so the build stays green.
+  # On hosts without them (e.g. Windows dev machines), fall back to the
+  # vendored prebuilt Linux x86_64 platform blob so cross-compilation works.
+  set(_use_vendored 0)
   set(_cross_test_src ${CMAKE_BINARY_DIR}/_cross_test_${target}.c)
   file(WRITE ${_cross_test_src} "#include <stdio.h>\nint main(void){return 0;}\n")
   execute_process(
@@ -1030,51 +1058,68 @@ foreach(target ${PLI_TARGETS})
     RESULT_VARIABLE _cross_rc
     OUTPUT_QUIET ERROR_QUIET)
   if(NOT _cross_rc EQUAL 0)
-    continue()
-  endif()
-  # Per-target platform TU selection (OS + arch).
-  set(TARGET_PLAT_SRCS "")
-  if(target MATCHES "windows")
-    list(APPEND TARGET_PLAT_SRCS "runtime/platform/windows/rt_plat.c")
-    if(target MATCHES "^x86_64")
-      list(APPEND TARGET_PLAT_SRCS "runtime/platform/windows/x86_64/rt_fiber_asm.c")
-    elseif(target MATCHES "^aarch64")
-      list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/aarch64/rt_fiber_asm.c")
+    if(target STREQUAL "x86_64-unknown-linux-gnu" AND PLI_USE_VENDORED_LINUX_X86_64_RUNTIME)
+      set(_use_vendored 1)
     else()
-      list(APPEND TARGET_PLAT_SRCS "runtime/platform/unsupported/rt_fiber_asm.c")
-    endif()
-  else()
-    list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/rt_plat.c")
-    if(target MATCHES "^aarch64")
-      list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/aarch64/rt_fiber_asm.c")
-    elseif(target MATCHES "^x86_64")
-      list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/x86_64/rt_fiber_asm.c")
-    else()
-      list(APPEND TARGET_PLAT_SRCS "runtime/platform/unsupported/rt_fiber_asm.c")
+      continue()
     endif()
   endif()
-  foreach(src ${TARGET_PLAT_SRCS})
-    get_filename_component(base ${src} NAME_WE)
+
+  if(_use_vendored)
+    # Vendored prebuilt bitcode (already linked): just copy into place.
     add_custom_command(
-      OUTPUT ${TARGET_BC_DIR}/${base}.bc
+      OUTPUT ${TARGET_BC_DIR}/pli_rtplat.bc
       COMMAND ${CMAKE_COMMAND} -E make_directory ${TARGET_BC_DIR}
-      COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -emit-llvm -c ${CMAKE_SOURCE_DIR}/${src}
-              -DPLI_LLVM_VERSION="${LLVM_PACKAGE_VERSION}"
-              -I${CMAKE_SOURCE_DIR}/runtime
-              -O2
-              -ffunction-sections -fdata-sections
-              $<$<OR:$<STREQUAL:${target},x86_64-unknown-linux-gnu>,$<STREQUAL:${target},aarch64-unknown-linux-gnu>>:-fPIC>
-              -target ${target}
-              -o ${TARGET_BC_DIR}/${base}.bc
-      DEPENDS ${CMAKE_SOURCE_DIR}/${src}
-      COMMENT "bitcode: ${base} for ${target}"
-      VERBATIM)
-    list(APPEND TARGET_PLAT_BCS ${TARGET_BC_DIR}/${base}.bc)
-  endforeach()
-  add_custom_command(
-    OUTPUT ${TARGET_BC_DIR}/pli_rtplat.bc
-    COMMAND ${LLVM_TOOLS_BINARY_DIR}/llvm-link ${TARGET_PLAT_BCS} -o ${TARGET_BC_DIR}/pli_rtplat.bc
-    DEPENDS ${TARGET_PLAT_BCS})
+      COMMAND ${CMAKE_COMMAND} -E copy
+              "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/x86_64-unknown-linux-gnu/pli_rtplat.bc"
+              ${TARGET_BC_DIR}/pli_rtplat.bc
+      DEPENDS "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/x86_64-unknown-linux-gnu/pli_rtplat.bc"
+      COMMENT "vendored pli_rtplat.bc for ${target}")
+  else()
+    # Per-target platform TU selection (OS + arch).
+    set(TARGET_PLAT_SRCS "")
+    if(target MATCHES "windows")
+      list(APPEND TARGET_PLAT_SRCS "runtime/platform/windows/rt_plat.c")
+      if(target MATCHES "^x86_64")
+        list(APPEND TARGET_PLAT_SRCS "runtime/platform/windows/x86_64/rt_fiber_asm.c")
+      elseif(target MATCHES "^aarch64")
+        list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/aarch64/rt_fiber_asm.c")
+      else()
+        list(APPEND TARGET_PLAT_SRCS "runtime/platform/unsupported/rt_fiber_asm.c")
+      endif()
+    else()
+      list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/rt_plat.c")
+      if(target MATCHES "^aarch64")
+        list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/aarch64/rt_fiber_asm.c")
+      elseif(target MATCHES "^x86_64")
+        list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/x86_64/rt_fiber_asm.c")
+      else()
+        list(APPEND TARGET_PLAT_SRCS "runtime/platform/unsupported/rt_fiber_asm.c")
+      endif()
+    endif()
+    foreach(src ${TARGET_PLAT_SRCS})
+      get_filename_component(base ${src} NAME_WE)
+      add_custom_command(
+        OUTPUT ${TARGET_BC_DIR}/${base}.bc
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${TARGET_BC_DIR}
+        COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -emit-llvm -c ${CMAKE_SOURCE_DIR}/${src}
+                -DPLI_LLVM_VERSION="${LLVM_PACKAGE_VERSION}"
+                -I${CMAKE_SOURCE_DIR}/runtime
+                -O2
+                -ffunction-sections -fdata-sections
+                $<$<OR:$<STREQUAL:${target},x86_64-unknown-linux-gnu>,$<STREQUAL:${target},aarch64-unknown-linux-gnu>>:-fPIC>
+                -target ${target}
+                -o ${TARGET_BC_DIR}/${base}.bc
+        DEPENDS ${CMAKE_SOURCE_DIR}/${src}
+        COMMENT "bitcode: ${base} for ${target}"
+        VERBATIM)
+      list(APPEND TARGET_PLAT_BCS ${TARGET_BC_DIR}/${base}.bc)
+    endforeach()
+    add_custom_command(
+      OUTPUT ${TARGET_BC_DIR}/pli_rtplat.bc
+      COMMAND ${LLVM_TOOLS_BINARY_DIR}/llvm-link ${TARGET_PLAT_BCS} -o ${TARGET_BC_DIR}/pli_rtplat.bc
+      DEPENDS ${TARGET_PLAT_BCS})
+  endif()
   add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/embedded_rtplat${target_suffix}.inc
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/gen_embed.py

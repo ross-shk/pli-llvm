@@ -30,8 +30,9 @@ std::vector<RuntimeBlob> getEmbeddedRuntimeBlobs();
 // Falls back to the default (host) blob if no exact match.
 const RuntimeBlob* selectRuntimeForTarget(const llvm::Triple& t);
 // Default platform blob (host pli_rtplat.bc) and per-target platform blobs.
-// selectPlatformForTarget mirrors selectRuntimeForTarget, including the host
-// fallback; it returns nullptr only when no platform blob was embedded.
+// selectPlatformForTarget matches arch + OS family (plus the Windows CRT
+// environment) and never falls back to a host blob from another OS; it returns
+// nullptr when no compatible platform blob was embedded.
 std::vector<RuntimeBlob> getEmbeddedPlatformBlobs();
 const RuntimeBlob* selectPlatformForTarget(const llvm::Triple& t);
 } // namespace pli

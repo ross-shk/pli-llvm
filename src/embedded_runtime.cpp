@@ -12,9 +12,9 @@
 // Default platform blob (build/embedded_rtplat.inc).
 #include "embedded_rtplat.inc"
 // Per-target generated platform arrays (included by CMake at build time).
-#if PLI_HAVE_LINUX_X86_64_RUNTIME
+// Vendored Linux x86_64 platform blob is always embedded so cross-compilation
+// to Linux works from hosts without Linux system headers (e.g. Windows).
 #include "embedded_rtplat_x86_64_unknown_linux_gnu.inc"
-#endif
 #if PLI_HAVE_LINUX_AARCH64_RUNTIME
 #include "embedded_rtplat_aarch64_unknown_linux_gnu.inc"
 #endif
@@ -63,11 +63,10 @@ std::vector<RuntimeBlob> getEmbeddedPlatformBlobs() {
   std::vector<RuntimeBlob> blobs;
   // Default (host) platform blob - always present
   addBlobIfDefined(blobs, pli_embedded_rtplat_bc, pli_embedded_rtplat_bc_len, PLI_TARGET_TRIPLE);
-  // Per-target platform blobs (conditionally compiled like the runtime ones)
-#if PLI_HAVE_LINUX_X86_64_RUNTIME
+  // Vendored Linux x86_64 platform blob - always embedded (see ADR-400).
   addBlobIfDefined(blobs, pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu,
                    pli_embedded_rtplat_bc_x86_64_unknown_linux_gnu_len, "x86_64-unknown-linux-gnu");
-#endif
+  // Per-target platform blobs (conditionally compiled like the runtime ones)
 #if PLI_HAVE_LINUX_AARCH64_RUNTIME
   addBlobIfDefined(blobs, pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu,
                    pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu_len,
@@ -102,28 +101,26 @@ const RuntimeBlob* selectPlatformForTarget(const llvm::Triple& t) {
     return (os == llvm::Triple::Darwin || os == llvm::Triple::MacOSX) ? (int)llvm::Triple::Darwin
                                                                       : (int)os;
   };
+  // Windows has two incompatible C runtimes: an MSVC platform TU cannot satisfy
+  // a MinGW link (or the reverse), even though both triples say "windows".
+  auto envCompatible = [](const llvm::Triple& rt, const llvm::Triple& tgt) {
+    if (!tgt.isOSWindows())
+      return true;
+    return tgt.getEnvironment() == llvm::Triple::UnknownEnvironment ||
+           rt.getEnvironment() == tgt.getEnvironment();
+  };
   for (const auto& blob : blobs) {
     llvm::Triple rtTriple(blob.target);
     if (rtTriple.getArch() == tgtTriple.getArch() &&
-        osKey(rtTriple.getOS()) == osKey(tgtTriple.getOS())) {
+        osKey(rtTriple.getOS()) == osKey(tgtTriple.getOS()) &&
+        envCompatible(rtTriple, tgtTriple)) {
       return &blob;
     }
   }
-  // A Darwin target must resolve to a Darwin blob (ADR-396): the host fallback
-  // below would silently merge a Linux/Windows platform into an Apple binary.
-  if (tgtTriple.isOSDarwin())
-    return nullptr;
-  // Fallback to default blob only when it matches the target's arch; otherwise
-  // there is no compatible embedded platform blob (e.g. cross arch without a
-  // matching per-target blob) and the caller reports "no embedded platform".
-  for (const auto& blob : blobs) {
-    if (blob.target == PLI_TARGET_TRIPLE) {
-      llvm::Triple defTriple(blob.target);
-      if (defTriple.getArch() == tgtTriple.getArch())
-        return &blob;
-      return nullptr;
-    }
-  }
+  // No cross-OS host fallback: merging the host platform TU into another OS's
+  // binary leaves host-only symbols undefined (e.g. Win32 calls in an ELF
+  // link). The caller reports "no embedded platform runtime" so the build/test
+  // can SKIP the target instead of producing a broken binary (ADR-399).
   return nullptr;
 }
 

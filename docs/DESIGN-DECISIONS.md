@@ -14895,3 +14895,55 @@ its file location moved.
 Darwin/Linux (the `posix/` family matches `runtime/platform/posix` and keeps
 the shared separator/dir logic in one file); a compile-time macro for the
 separator (a function keeps host detection out of portable TUs).
+
+## ADR-399 — No cross-OS platform-blob fallback
+
+**Context.** `selectPlatformForTarget` matched the host blob by arch alone
+when no per-target blob was embedded. A Windows build with no Linux blob (the
+normal state when the host has no Linux headers) therefore merged the Win32
+platform TU into an ELF target: lld then failed on `GetSystemInfo`,
+`InitializeCriticalSection`, `_popen`, and the rest of the Win32 CRT instead
+of reporting the missing runtime. The Darwin path already refused this
+fallback (ADR-396), but Linux/Windows did not. The same class of bug affects
+the two Windows CRT environments: an MSVC blob cannot satisfy a MinGW link.
+
+**Decision.** The platform selector matches arch + OS family, and for Windows
+also the environment (MSVC vs MinGW; an unspecified environment accepts
+either). If nothing matches it returns null and IRGen reports "no embedded
+platform runtime for target ..."; it never falls back to the host blob from a
+different OS. Cross-compiling to a target whose platform blob was skipped is a
+build-configuration gap, not a reason to link the wrong ABI.
+
+**Consequences.** A host that skipped a target's platform TU now gets a clear
+diagnostic, and the cross tests SKIP that target instead of failing in lld or
+producing a binary with host-only symbols. Building the target's blob still
+requires its headers (or a Linux/Docker build for the cross blobs); this ADR
+does not make a headerless build a cross compiler. `platform_blob_select.sh`
+guards the selector.
+
+## ADR-400 — Vendored prebuilt Linux x86_64 platform blob for cross-compilation
+
+**Context.** ADR-399 made cross-compilation to Linux fail cleanly with
+"no embedded platform runtime" on hosts without Linux system headers (e.g.
+Windows, where `clang -target x86_64-linux-gnu -c` cannot find `<stdio.h>`).
+The fix was correct but incomplete: cross-compilation still did not produce a
+working binary. Users needed Docker, a Linux host, or committed prebuilt
+bitcode to actually cross-compile.
+
+**Decision.** Commit a prebuilt `x86_64-unknown-linux-gnu` platform blob at
+`runtime/platform/posix/vendored/x86_64-unknown-linux-gnu/pli_rtplat.bc` (built
+on Linux with the same LLVM version as the host build). CMake always embeds it:
+when the cross-compile probe for `x86_64-unknown-linux-gnu` fails, the vendored
+blob is copied into place instead of skipped. `embedded_runtime.cpp` includes
+the corresponding `.inc` unconditionally, and IRGen overrides the platform
+module's target triple to the link-time target so the gnu-triple blob links into
+musl/gnu/etc. targets.
+
+**Consequences.** `pli -target x86_64-unknown-linux-gnu|musl` now compiles and
+links correctly from Windows (and any host without Linux headers). Other
+skipped targets (aarch64 Linux, Windows ARM, macOS on non-Apple hosts) still
+get the ADR-399 diagnostic. The vendored blob is a per-target platform blob
+(ADR-397): it adds binary data to the repository but no external dependency,
+and it is rebuilt from source whenever the target's headers are available. The
+no-cross-OS-fallback rule of ADR-399 is unchanged: `selectPlatformForTarget`
+never reuses a host blob from a different OS.
