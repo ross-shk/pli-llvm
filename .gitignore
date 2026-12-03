@@ -51,3 +51,4 @@ unbuf.dat
 *.dat
 *.dat.kix
 design-docs.zip
+tmp/
