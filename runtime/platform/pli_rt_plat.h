@@ -128,11 +128,12 @@ void pli_plat_thread_init(void);
 /* The runtime embeds these by value (rt_lock, rt_cond, rt_worker, ...), and
  * one portable blob is built on the host and linked with the platform blob of
  * any target (ADR-397). The native backend types differ in size: a Windows
- * CONDITION_VARIABLE is 8 bytes, a pthread_cond_t is 48. Embedding the native
- * type would let a platform call write over the following runtime field (and
- * over the next worker's queue heads). The box gives every target the same
- * size and alignment; the native object lives at offset 0 of it. */
-#define PLI_PLAT_BOX_BYTES 64
+ * CONDITION_VARIABLE is 8 bytes, a pthread_cond_t is 48 on x86-64 and 96 on
+ * AArch64. Embedding the native type would let a platform call write over the
+ * following runtime field (and over the next worker's queue heads). The box
+ * gives every target the same size and alignment; the native object lives at
+ * offset 0 of it. */
+#define PLI_PLAT_BOX_BYTES 96
 #define PLI_PLAT_BOX_ALIGN 16
 typedef union {
   pli_mutex_native native;

@@ -540,6 +540,13 @@ if(NOT PLI_HAVE_LINUX_X86_64_RUNTIME)
   set(PLI_HAVE_LINUX_X86_64_RUNTIME 1)
   set(PLI_USE_VENDORED_LINUX_X86_64_RUNTIME 1)
 endif()
+# Vendored fallback for AArch64 Linux: same rationale as x86_64.
+# The prebuilt bitcode lives at
+# runtime/platform/posix/vendored/aarch64-unknown-linux-gnu/pli_rtplat.bc.
+if(NOT PLI_HAVE_LINUX_AARCH64_RUNTIME)
+  set(PLI_HAVE_LINUX_AARCH64_RUNTIME 1)
+  set(PLI_USE_VENDORED_LINUX_AARCH64_RUNTIME 1)
+endif()
 
 target_compile_definitions(pli PRIVATE
   PLI_VERSION="${PLI_VERSION}"
@@ -1060,6 +1067,8 @@ foreach(target ${PLI_TARGETS})
   if(NOT _cross_rc EQUAL 0)
     if(target STREQUAL "x86_64-unknown-linux-gnu" AND PLI_USE_VENDORED_LINUX_X86_64_RUNTIME)
       set(_use_vendored 1)
+    elseif(target STREQUAL "aarch64-unknown-linux-gnu" AND PLI_USE_VENDORED_LINUX_AARCH64_RUNTIME)
+      set(_use_vendored 1)
     else()
       continue()
     endif()
@@ -1067,13 +1076,17 @@ foreach(target ${PLI_TARGETS})
 
   if(_use_vendored)
     # Vendored prebuilt bitcode (already linked): just copy into place.
+    set(_vendored_src "")
+    if(target STREQUAL "x86_64-unknown-linux-gnu")
+      set(_vendored_src "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/x86_64-unknown-linux-gnu/pli_rtplat.bc")
+    elseif(target STREQUAL "aarch64-unknown-linux-gnu")
+      set(_vendored_src "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/aarch64-unknown-linux-gnu/pli_rtplat.bc")
+    endif()
     add_custom_command(
       OUTPUT ${TARGET_BC_DIR}/pli_rtplat.bc
       COMMAND ${CMAKE_COMMAND} -E make_directory ${TARGET_BC_DIR}
-      COMMAND ${CMAKE_COMMAND} -E copy
-              "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/x86_64-unknown-linux-gnu/pli_rtplat.bc"
-              ${TARGET_BC_DIR}/pli_rtplat.bc
-      DEPENDS "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/x86_64-unknown-linux-gnu/pli_rtplat.bc"
+      COMMAND ${CMAKE_COMMAND} -E copy "${_vendored_src}" ${TARGET_BC_DIR}/pli_rtplat.bc
+      DEPENDS "${_vendored_src}"
       COMMENT "vendored pli_rtplat.bc for ${target}")
   else()
     # Per-target platform TU selection (OS + arch).
