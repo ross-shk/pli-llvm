@@ -13456,15 +13456,22 @@ llvm::Value* IRGen::arrayElementAddr(const Type& arr, llvm::Value* base,
       llvm::Value* off = b_.CreateSub(idx, lb, "off");
       llvm::Value* contrib = b_.CreateMul(off, stride, "scaled");
       // skipAdd: initial accumulator is 0 — skip the add (strength reduction)
+      bool isFirstAxis = flatIsZero;
       if (flatIsZero) {
         flat = contrib;
       } else {
         flat = b_.CreateAdd(flat, contrib, "flat");
       }
       flatIsZero = false;
-      // extent of this axis (live for dynamic, constant otherwise)
-      llvm::Value* extk = b_.CreateAdd(b_.CreateSub(ub, lb, "e"), i64(1), "ext");
-      stride = b_.CreateMul(stride, extk, "stride");
+      // extent of this axis (live for dynamic, constant otherwise).
+      // Skip when isFirstAxis (innermost axis) and single-axis: stride==1 so
+      // extent*stride == extent, and stride is unused for flat offset of a
+      // single-axis array. This avoids referencing dynUbs values defined in
+      // enclosing blocks inside the loop body.
+      if (!isFirstAxis || nAxes > 1) {
+        llvm::Value* extk = b_.CreateAdd(b_.CreateSub(ub, lb, "e"), i64(1), "ext");
+        stride = b_.CreateMul(stride, extk, "stride");
+      }
     }
     if (subChecks()) {
       std::string id = std::to_string(n_++);
