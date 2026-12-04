@@ -45,6 +45,9 @@ FILE *pli_plat_popen(const char *cmd, const char *mode) {
 int pli_plat_pclose(FILE *fp) {
   return _pclose(fp);
 }
+int pli_plat_system(const char *cmd) {
+  return system(cmd);
+}
 
 /* --- calendar time: re-entrant POSIX, locked _s on Windows */
 time_t pli_plat_time(time_t *t) { return time(t); }

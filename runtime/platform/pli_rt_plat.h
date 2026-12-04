@@ -41,9 +41,14 @@ void pli_plat_abort(void);
 /* Spin-loop pause hint (moved out of the portable TUs). */
 void pli_plat_pause(void);
 
-/* --- process spawn (custom platforms without a shell: return NULL / -1) */
+/* --- process spawn (custom platforms without a shell: return -1 / exit code) */
 FILE *pli_plat_popen(const char *cmd, const char *mode);
 int pli_plat_pclose(FILE *fp);
+/* Run a command through a shell and return its exit code (-1 on spawn error).
+ * The portable pli_system discards popen's output and only needs the status,
+ * so system() is used: it works where qemu-user cannot spawn a shell via
+ * posix_spawn (the popen path). */
+int pli_plat_system(const char *cmd);
 
 /* --- calendar time (custom platforms: any clock; NULL-safe) */
 time_t pli_plat_time(time_t *t);

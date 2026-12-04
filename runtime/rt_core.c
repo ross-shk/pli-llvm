@@ -64,12 +64,10 @@ int pli_system(const char *cmd, long long len) {
   }
   pli_memcpy(buf, cmd, (size_t)len);
   buf[len] = '\0';
-  /* Platform popen/pclose plus the wait-status dance hide in pli_plat_pclose. */
-  FILE *fp = pli_plat_popen(buf, "r");
-  int status = -1;
-  if (fp) {
-    status = pli_plat_pclose(fp);
-  }
+  /* system() is used instead of popen(): qemu-user cannot spawn a shell via
+   * posix_spawn (the popen path segfaults), while system() works there. The
+   * output is discarded either way; only the exit status matters. */
+  int status = pli_plat_system(buf);
   pli_free(buf);
   return status;
 }

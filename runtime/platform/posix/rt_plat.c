@@ -49,6 +49,12 @@ int pli_plat_pclose(FILE *fp) {
     return WEXITSTATUS(raw);
   return -1;
 }
+int pli_plat_system(const char *cmd) {
+  int st = system(cmd);
+  if (st == -1)
+    return -1;
+  return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
 
 /* --- calendar time: re-entrant POSIX, locked _s on Windows */
 time_t pli_plat_time(time_t *t) { return time(t); }
