@@ -125,6 +125,36 @@ void pli_plat_thread_init(void);
 #include "posix/pli_rt_plat.h"
 #endif
 
+/* The runtime embeds these by value (rt_lock, rt_cond, rt_worker, ...), and
+ * one portable blob is built on the host and linked with the platform blob of
+ * any target (ADR-397). The native backend types differ in size: a Windows
+ * CONDITION_VARIABLE is 8 bytes, a pthread_cond_t is 48. Embedding the native
+ * type would let a platform call write over the following runtime field (and
+ * over the next worker's queue heads). The box gives every target the same
+ * size and alignment; the native object lives at offset 0 of it. */
+#define PLI_PLAT_BOX_BYTES 64
+#define PLI_PLAT_BOX_ALIGN 16
+typedef union {
+  pli_mutex_native native;
+  _Alignas(PLI_PLAT_BOX_ALIGN) unsigned char box[PLI_PLAT_BOX_BYTES];
+} pli_mutex;
+typedef union {
+  pli_cond_native native;
+  _Alignas(PLI_PLAT_BOX_ALIGN) unsigned char box[PLI_PLAT_BOX_BYTES];
+} pli_cond;
+typedef union {
+  pli_once_native native;
+  _Alignas(PLI_PLAT_BOX_ALIGN) unsigned char box[PLI_PLAT_BOX_BYTES];
+} pli_once;
+/* The box size is the ABI: host and target must agree, or a platform call
+ * writes over the field that follows the box in a runtime structure. */
+_Static_assert(sizeof(pli_mutex) == PLI_PLAT_BOX_BYTES,
+               "pli_mutex must have the same size on host and target");
+_Static_assert(sizeof(pli_cond) == PLI_PLAT_BOX_BYTES,
+               "pli_cond must have the same size on host and target");
+_Static_assert(sizeof(pli_once) == PLI_PLAT_BOX_BYTES,
+               "pli_once must have the same size on host and target");
+
 /* Mutual exclusion around the shared EVENT/task table. */
 void pli_mutex_init(pli_mutex *m);
 void pli_mutex_lock(pli_mutex *m);

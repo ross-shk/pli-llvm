@@ -510,24 +510,38 @@ void pli_plat_stack_free(void *base, size_t size) {
     }
   }
 }
-/* Mutual exclusion around one shared EVENT/task table. */
-void pli_mutex_init(pli_mutex *m) { InitializeCriticalSection(m); }
-void pli_mutex_lock(pli_mutex *m) { EnterCriticalSection(m); }
-void pli_mutex_unlock(pli_mutex *m) { LeaveCriticalSection(m); }
+/* Mutual exclusion around one shared EVENT/task table. The portable seam
+ * stores a fixed-size box (ADR-401); the native object is its first member. */
+_Static_assert(sizeof(pli_mutex_native) <= PLI_PLAT_BOX_BYTES,
+               "pli_mutex box too small for CRITICAL_SECTION");
+_Static_assert(sizeof(pli_cond_native) <= PLI_PLAT_BOX_BYTES,
+               "pli_cond box too small for CONDITION_VARIABLE");
+_Static_assert(sizeof(pli_once_native) <= PLI_PLAT_BOX_BYTES,
+               "pli_once box too small for INIT_ONCE");
+void pli_mutex_init(pli_mutex *m) { InitializeCriticalSection(&m->native); }
+void pli_mutex_lock(pli_mutex *m) { EnterCriticalSection(&m->native); }
+void pli_mutex_unlock(pli_mutex *m) { LeaveCriticalSection(&m->native); }
 /* Recursive mutex: a CRITICAL_SECTION is recursive by nature. */
-void pli_mutex_init_recursive(pli_mutex *m) { InitializeCriticalSection(m); }
+void pli_mutex_init_recursive(pli_mutex *m) {
+  InitializeCriticalSection(&m->native);
+}
 /* Condition broadcast/wait paired with the mutex above. */
-void pli_cond_init(pli_cond *c) { InitializeConditionVariable(c); }
-void pli_cond_wait(pli_cond *c, pli_mutex *m) { SleepConditionVariableCS(c, m, INFINITE); }
+void pli_cond_init(pli_cond *c) { InitializeConditionVariable(&c->native); }
+void pli_cond_wait(pli_cond *c, pli_mutex *m) {
+  SleepConditionVariableCS(&c->native, &m->native, INFINITE);
+}
 int pli_cond_timedwait(pli_cond *c, pli_mutex *m, long long timeout_ms) {
   /* A negative timeout waits forever: the scheduler parks an idle worker
    * with one, and a zero timeout would turn the park into a spin. */
   if (timeout_ms < 0)
-    return SleepConditionVariableCS(c, m, INFINITE) ? 1 : 0;
-  return SleepConditionVariableCS(c, m, (DWORD)timeout_ms) ? 1 : 0;
+    return SleepConditionVariableCS(&c->native, &m->native, INFINITE) ? 1 : 0;
+  return SleepConditionVariableCS(&c->native, &m->native,
+                                  (DWORD)timeout_ms)
+             ? 1
+             : 0;
 }
-void pli_cond_signal(pli_cond *c) { WakeConditionVariable(c); }
-void pli_cond_broadcast(pli_cond *c) { WakeAllConditionVariable(c); }
+void pli_cond_signal(pli_cond *c) { WakeConditionVariable(&c->native); }
+void pli_cond_broadcast(pli_cond *c) { WakeAllConditionVariable(&c->native); }
 /* One-time initialisation for mutexes/conds that have no static initializer. */
 /* Adapter carrying a `void(*)(void)` through InitOnceExecuteOnce. */
 struct pli_once_ctx {
@@ -543,7 +557,7 @@ void pli_call_once(pli_once *o, void (*fn)(void)) {
   /* Synchronous: the stack argument outlives the call. */
   struct pli_once_ctx ctx;
   ctx.fn = fn;
-  InitOnceExecuteOnce(o, pli_once_trampoline, &ctx, NULL);
+  InitOnceExecuteOnce(&o->native, pli_once_trampoline, &ctx, NULL);
 }
 /* Spawn a thread running fn(arg); returns 0 on success. */
 /* Heap pair carrying `void *(*)(void *)` through _beginthreadex. */

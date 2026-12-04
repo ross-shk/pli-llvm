@@ -49,10 +49,12 @@
 
 #include <stdint.h>
 
-typedef CRITICAL_SECTION pli_mutex;
-typedef CONDITION_VARIABLE pli_cond;
-typedef INIT_ONCE pli_once;
+/* The native types the portable seam embeds in fixed-size boxes (ADR-401):
+ * the box, not these, is what the runtime stores by value. */
+typedef CRITICAL_SECTION pli_mutex_native;
+typedef CONDITION_VARIABLE pli_cond_native;
+typedef INIT_ONCE pli_once_native;
 typedef uintptr_t pli_thread;
-#define PLI_ONCE_INIT INIT_ONCE_STATIC_INIT
+#define PLI_ONCE_INIT { INIT_ONCE_STATIC_INIT }
 
 #endif /* PLI_RT_PLAT_WINDOWS_H */

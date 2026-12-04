@@ -14947,3 +14947,42 @@ get the ADR-399 diagnostic. The vendored blob is a per-target platform blob
 and it is rebuilt from source whenever the target's headers are available. The
 no-cross-OS-fallback rule of ADR-399 is unchanged: `selectPlatformForTarget`
 never reuses a host blob from a different OS.
+
+## ADR-401 — Fixed-size boxes for the platform lock types
+
+**Context.** ADR-397 embeds one portable runtime blob, built once on the host,
+and links it with the platform blob of any target. The portable TUs embed the
+platform's mutex, condvar, and once types by value (`rt_worker.mu`/`cv`,
+`rt_lock`, `rt_cond`, `pli_rt_once`), but those native types differ in size:
+a Windows `CONDITION_VARIABLE` is 8 bytes and a `CRITICAL_SECTION` 40, while a
+POSIX `pthread_cond_t` is 48 and a `pthread_mutex_t` 40. The portable blob was
+compiled with host headers; the platform blob calls into the same fields using
+target headers. Cross-compiling from Windows to Linux therefore made
+`pthread_cond_init` write 48 bytes into an 8-byte field: it overwrote
+`parked`, `ran_recently`, `last_wake_us`, and `id`, then the next worker's
+`local`/`ready` queue heads. Fiber task programs segfaulted in
+`rt_worker_loop` with a queue pointer of `0xffffffffffff` (a musl condvar
+internal). The legacy OS-thread model never touches those fields, so it passed.
+
+**Decision.** `runtime/platform/pli_rt_plat.h` defines `pli_mutex`,
+`pli_cond`, and `pli_once` as 64-byte, 16-byte-aligned unions with the native
+type as member `native` at offset 0 and a byte array that fixes the size. The
+platform TUs take `&x->native`; `PLI_ONCE_INIT` is a braced initializer for the
+box. Static asserts enforce `sizeof(box) == 64` in the shared header and
+`sizeof(native) <= 64` in each platform TU, so an oversized native type fails
+the build instead of corrupting memory. The box size is the ABI shared by host
+and target; the native object is always at offset 0, which also keeps the
+vendored ADR-400 blob compatible (its functions receive the box address).
+
+**Consequences.** A host-built portable blob can be linked with any target's
+platform blob without layout surprises, including the prebuilt Linux blob. The
+cost is 64 bytes per embedded lock/cond/once instead of the native size, which
+grows `rt_worker` and the task runtime state but not per-task data. Portable
+TUs still name only the seam types and contain no host branches.
+
+**Rejected.** Building the portable blob per target: defeats ADR-397 and
+multiplies the embedded blobs. Storing pointers to heap-allocated native
+objects: adds allocation and failure paths, and changes the static
+`rt_worker` array's initialization. Avoiding locks by value in `rt_lock`/
+`rt_cond`: those types are the fiber scheduler's own state and must stay
+embeddable.

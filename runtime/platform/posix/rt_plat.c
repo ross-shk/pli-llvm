@@ -436,26 +436,35 @@ void pli_plat_stack_free(void *base, size_t size) {
     }
   }
 }
-/* Mutual exclusion around one shared EVENT/task table. */
-void pli_mutex_init(pli_mutex *m) { pthread_mutex_init(m, NULL); }
-void pli_mutex_lock(pli_mutex *m) { pthread_mutex_lock(m); }
-void pli_mutex_unlock(pli_mutex *m) { pthread_mutex_unlock(m); }
+/* Mutual exclusion around one shared EVENT/task table. The portable seam
+ * stores a fixed-size box (ADR-401); the native object is its first member. */
+_Static_assert(sizeof(pli_mutex_native) <= PLI_PLAT_BOX_BYTES,
+               "pli_mutex box too small for pthread_mutex_t");
+_Static_assert(sizeof(pli_cond_native) <= PLI_PLAT_BOX_BYTES,
+               "pli_cond box too small for pthread_cond_t");
+_Static_assert(sizeof(pli_once_native) <= PLI_PLAT_BOX_BYTES,
+               "pli_once box too small for pthread_once_t");
+void pli_mutex_init(pli_mutex *m) { pthread_mutex_init(&m->native, NULL); }
+void pli_mutex_lock(pli_mutex *m) { pthread_mutex_lock(&m->native); }
+void pli_mutex_unlock(pli_mutex *m) { pthread_mutex_unlock(&m->native); }
 /* Recursive mutex: the output serialiser takes its lock nested. */
 void pli_mutex_init_recursive(pli_mutex *m) {
   pthread_mutexattr_t attr;
   pthread_mutexattr_init(&attr);
   pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-  pthread_mutex_init(m, &attr);
+  pthread_mutex_init(&m->native, &attr);
   pthread_mutexattr_destroy(&attr);
 }
 /* Condition broadcast/wait paired with the mutex above. */
-void pli_cond_init(pli_cond *c) { pthread_cond_init(c, NULL); }
-void pli_cond_wait(pli_cond *c, pli_mutex *m) { pthread_cond_wait(c, m); }
+void pli_cond_init(pli_cond *c) { pthread_cond_init(&c->native, NULL); }
+void pli_cond_wait(pli_cond *c, pli_mutex *m) {
+  pthread_cond_wait(&c->native, &m->native);
+}
 int pli_cond_timedwait(pli_cond *c, pli_mutex *m, long long timeout_ms) {
   /* A negative timeout waits forever: the scheduler parks an idle worker
    * with one, and a deadline in the past would turn the park into a spin. */
   if (timeout_ms < 0)
-    return pthread_cond_wait(c, m) == 0 ? 1 : 0;
+    return pthread_cond_wait(&c->native, &m->native) == 0 ? 1 : 0;
   struct timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
   ts.tv_sec += (time_t)(timeout_ms / 1000);
@@ -464,12 +473,14 @@ int pli_cond_timedwait(pli_cond *c, pli_mutex *m, long long timeout_ms) {
     ts.tv_nsec -= 1000000000L;
     ts.tv_sec += 1;
   }
-  return pthread_cond_timedwait(c, m, &ts) == 0 ? 1 : 0;
+  return pthread_cond_timedwait(&c->native, &m->native, &ts) == 0 ? 1 : 0;
 }
-void pli_cond_signal(pli_cond *c) { pthread_cond_signal(c); }
-void pli_cond_broadcast(pli_cond *c) { pthread_cond_broadcast(c); }
+void pli_cond_signal(pli_cond *c) { pthread_cond_signal(&c->native); }
+void pli_cond_broadcast(pli_cond *c) { pthread_cond_broadcast(&c->native); }
 /* One-time initialisation for mutexes/conds that have no static initializer. */
-void pli_call_once(pli_once *o, void (*fn)(void)) { pthread_once(o, fn); }
+void pli_call_once(pli_once *o, void (*fn)(void)) {
+  pthread_once(&o->native, fn);
+}
 /* Spawn a thread running fn(arg); returns 0 on success. */
 int pli_spawn(pli_thread *th, void *(*fn)(void *), void *arg) {
   return pthread_create(th, NULL, fn, arg);
