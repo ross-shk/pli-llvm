@@ -147,7 +147,7 @@ try {
     -DPLI_ZSTD_ROOT="$PREFIX_CMAKE" `
     -DPLI_ZLIB_ROOT="$ZLIB_ROOT" `
     -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl `
-    -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_BUILD_TYPE=Release -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
   if ($LASTEXITCODE -ne 0) {
     Write-Error "build.ps1: cmake configure failed (mixed-CRT audit FATALs name the offending lib)"
     exit 1

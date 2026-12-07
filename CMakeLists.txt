@@ -1223,8 +1223,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   set(PLI_GENERATE_GS_STUBS ON)
   add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/gs_stubs.o
-    COMMAND ${CMAKE_C_COMPILER} -c ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
-            -o ${CMAKE_BINARY_DIR}/gs_stubs.o /Zl
+    COMMAND ${CMAKE_C_COMPILER} /Zl /c ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
+            /Fo${CMAKE_BINARY_DIR}/gs_stubs.o
     DEPENDS ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
     COMMENT "Compiling GS cookie stubs")
 elseif(PLI_HAVE_WINDOWS_X86_64_RUNTIME)

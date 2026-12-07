@@ -4653,6 +4653,11 @@ bool IRGen::linkRuntimeBitcode() {
              "");
     return false;
   }
+  // Mach-O has no COMDAT support, so strip any COMDAT attachments the
+  // (host-compiled) portable runtime may carry before linking it into a
+  // module whose target is Mach-O. Benign on ELF/COFF targets.
+  for (auto& F : *rt) if (F.hasComdat()) F.setComdat(nullptr);
+  for (auto& GV : rt->globals()) if (GV.hasComdat()) GV.setComdat(nullptr);
   // The portable blob is now universal: override both data layout and target
   // triple so it lowers for the link-time target. The stamp check above is
   // the only compatibility gate.
@@ -4699,6 +4704,8 @@ bool IRGen::linkRuntimeBitcode() {
       }
       return false;
     }
+    for (auto& F : *plat) if (F.hasComdat()) F.setComdat(nullptr);
+    for (auto& GV : plat->globals()) if (GV.hasComdat()) GV.setComdat(nullptr);
     if (!mod_.getDataLayoutStr().empty())
       plat->setDataLayout(mod_.getDataLayoutStr());
     // Override the platform blob's triple so it matches the link-time target:
