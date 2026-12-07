@@ -9,6 +9,18 @@ name: llvm-deps
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Platform to build (default: all)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - linux-x86_64
+          - linux-aarch64
+          - darwin-arm64
+          - windows-x86_64
 
 permissions:
   contents: write
@@ -32,6 +44,7 @@ jobs:
           - os: windows-latest
             plat: windows-x86_64
     runs-on: ${{ matrix.os }}
+    if: github.event.inputs.platform == 'all' || matrix.plat == github.event.inputs.platform
     steps:
       - uses: actions/checkout@v4
 
