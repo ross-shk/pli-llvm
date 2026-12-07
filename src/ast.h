@@ -184,6 +184,12 @@ struct DeclItem {
                                  // structure whose shape this entry returns;
                                  // resolved to a deep copy in sema
   std::string extName;           // EXTERNAL('name') case-sensitive C symbol
+  int extCase = 0;              // EXTCASE option: 0 default(lower),1 LOWER,2 ASIS,3 UPPER
+  int cmpat = 0;                // CMPAT(V1|V2|V3) (metadata only)
+  bool amode31 = false;         // AMODE31 (metadata only)
+  bool amode64 = false;         // AMODE64 (metadata only)
+  bool rent = false;            // RENT on fetchable entry (metadata only)
+  bool suppressNolaxentry = false; // SUPPRESS(NOLAXENTRY) (metadata only)
   bool external = false;         // EXTERNAL variable (rule (42)): module-wide storage
   bool entryByValue = false;     // ENTRY OPTIONS(LINKAGE(SYSTEM)/BYVALUE) (rule (34)):
                                  // scalar/pointer params marshal by value (C ABI)
@@ -568,6 +574,12 @@ inline DeclItem cloneDeclItem(const DeclItem& base) {
   r.level = base.level;
   r.isEntry = base.isEntry;
   r.extName = base.extName;
+  r.extCase = base.extCase;
+  r.cmpat = base.cmpat;
+  r.amode31 = base.amode31;
+  r.amode64 = base.amode64;
+  r.rent = base.rent;
+  r.suppressNolaxentry = base.suppressNolaxentry;
   r.entryParams = base.entryParams;
   r.entryByValue = base.entryByValue;
   r.controlled = base.controlled;

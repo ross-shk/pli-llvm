@@ -1,0 +1,4 @@
+ extcase: proc options(main);
+    dcl f entry external options(extcase(upper));
+    put skip list('PASS');
+ end extcase;

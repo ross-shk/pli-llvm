@@ -1784,7 +1784,15 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
           sym->reducible = item.reducible;
           // ADR-393: the default external spelling folds to lowercase;
           // EXTERNAL('exact') keeps the exact C symbol.
-          sym->irName = "@" + (item.extName.empty() ? pli::extSymbol(item.name) : item.extName);
+           std::string baseSym = item.extName.empty() ? pli::extSymbol(item.name) : item.extName;
+           if (item.extName.empty() && (item.extCase == 2 || item.extCase == 3)) {
+             std::string s = pli::extSymbol(item.name);
+             for (char& c : s) c = (char)std::toupper((unsigned char)c);
+             baseSym = s;
+           } else if (item.extName.empty() && item.extCase == 1) {
+             baseSym = pli::extSymbol(item.name); // already lower
+           }
+           sym->irName = "@" + baseSym;
           if (item.extName.empty() && pli::reservedPrefix(pli::extSymbol(item.name)))
             d_.error(item.loc, "'" + item.name + "' is a default-named external entry spelling a runtime-reserved symbol (" +
                                     sym->irName + "); rename it or use EXTERNAL('...')", "");

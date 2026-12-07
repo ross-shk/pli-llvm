@@ -14986,3 +14986,20 @@ objects: adds allocation and failure paths, and changes the static
 `rt_worker` array's initialization. Avoiding locks by value in `rt_lock`/
 `rt_cond`: those types are the fiber scheduler's own state and must stay
 embeddable.
+
+## ADR-402 — EXTCASE option: external symbol casing
+
+**Context.** z/OS 6.2 `ENTRY ... OPTIONS(EXTCASE(LOWER|ASIS|UPPER))` (and the
+`EXTCASE` attribute on external names) controls the casing of the generated
+external symbol. The compiler's default external spelling folds to lowercase
+(ADR-393); EXTCASE(UPPER)/ASIS fold to uppercase, EXTCASE(LOWER) keeps
+lowercase. EXTERNAL('exact') still wins and ignores EXTCASE.
+
+**Decision.** Store an `extCase` (0 default, 1 LOWER, 2 ASIS, 3 UPPER) on
+`DeclItem`/`ast`; parse it both as a standalone attribute and inside the
+ENTRY OPTIONS list; apply it in sema when computing `sym->irName` and
+`extName` is empty. No changes to runtime or target ABI.
+
+**Consequences.** Existing lowercase-default tests keep passing; EXTCASE only
+affects symbol spelling. ASIS is treated as uppercase because the lexer folds
+identifiers to uppercase (CASE(ASIS) compiler option not implemented).
