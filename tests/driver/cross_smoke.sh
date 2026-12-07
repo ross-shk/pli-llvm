@@ -33,6 +33,7 @@ qemu_for() {
   case "$1" in
     x86_64) echo qemu-x86_64-static ;;
     aarch64) echo qemu-aarch64-static ;;
+    riscv64) echo qemu-riscv64-static ;;
     *) echo "" ;;
   esac
 }
@@ -162,6 +163,7 @@ check_macos() {
 
 check_linux x86_64-unknown-linux-gnu x86_64
 check_linux aarch64-unknown-linux-gnu aarch64
+check_linux riscv64-unknown-linux-gnu riscv64
 check_windows x86_64-pc-windows-gnu x86_64
 check_windows aarch64-pc-windows-gnu aarch64
 check_macos

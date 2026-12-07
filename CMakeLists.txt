@@ -231,6 +231,8 @@ else()
     set(RT_FIBER_ASM_C "runtime/platform/posix/aarch64/rt_fiber_asm.c")
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
     set(RT_FIBER_ASM_C "runtime/platform/posix/x86_64/rt_fiber_asm.c")
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
+    set(RT_FIBER_ASM_C "runtime/platform/posix/riscv64/rt_fiber_asm.c")
   else()
     set(RT_FIBER_ASM_C "runtime/platform/unsupported/rt_fiber_asm.c")
   endif()
@@ -509,13 +511,14 @@ endif()
 # of requiring a bootstrap follow-up configure.
 set(PLI_HAVE_LINUX_X86_64_RUNTIME 0)
 set(PLI_HAVE_LINUX_AARCH64_RUNTIME 0)
+set(PLI_HAVE_LINUX_RISCV64_RUNTIME 0)
 set(PLI_HAVE_WINDOWS_X86_64_RUNTIME 0)
 set(PLI_HAVE_WINDOWS_AARCH64_RUNTIME 0)
 
 set(_cross_probe_src ${CMAKE_BINARY_DIR}/_cross_probe.c)
 file(WRITE ${_cross_probe_src} "#include <stdio.h>\nint main(void){return 0;}\n")
 foreach(_cross_target IN ITEMS
-        x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+        x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu riscv64-unknown-linux-gnu
         x86_64-pc-windows-gnu aarch64-pc-windows-gnu)
   execute_process(
     COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -target ${_cross_target} -c ${_cross_probe_src}
@@ -526,6 +529,8 @@ foreach(_cross_target IN ITEMS
       set(PLI_HAVE_LINUX_X86_64_RUNTIME 1)
     elseif(_cross_target STREQUAL "aarch64-unknown-linux-gnu")
       set(PLI_HAVE_LINUX_AARCH64_RUNTIME 1)
+    elseif(_cross_target STREQUAL "riscv64-unknown-linux-gnu")
+      set(PLI_HAVE_LINUX_RISCV64_RUNTIME 1)
     elseif(_cross_target STREQUAL "x86_64-pc-windows-gnu")
       set(PLI_HAVE_WINDOWS_X86_64_RUNTIME 1)
     elseif(_cross_target STREQUAL "aarch64-pc-windows-gnu")
@@ -549,6 +554,13 @@ if(NOT PLI_HAVE_LINUX_AARCH64_RUNTIME)
   set(PLI_HAVE_LINUX_AARCH64_RUNTIME 1)
   set(PLI_USE_VENDORED_LINUX_AARCH64_RUNTIME 1)
 endif()
+# Vendored fallback for RISC-V64 Linux: same rationale as x86_64.
+# The prebuilt bitcode lives at
+# runtime/platform/posix/vendored/riscv64-unknown-linux-gnu/pli_rtplat.bc.
+if(NOT PLI_HAVE_LINUX_RISCV64_RUNTIME)
+  set(PLI_HAVE_LINUX_RISCV64_RUNTIME 1)
+  set(PLI_USE_VENDORED_LINUX_RISCV64_RUNTIME 1)
+endif()
 
 target_compile_definitions(pli PRIVATE
   PLI_VERSION="${PLI_VERSION}"
@@ -558,6 +570,7 @@ target_compile_definitions(pli PRIVATE
   PLI_TARGET_TRIPLE="${PLI_TARGET_TRIPLE}"
   PLI_HAVE_LINUX_X86_64_RUNTIME=${PLI_HAVE_LINUX_X86_64_RUNTIME}
   PLI_HAVE_LINUX_AARCH64_RUNTIME=${PLI_HAVE_LINUX_AARCH64_RUNTIME}
+  PLI_HAVE_LINUX_RISCV64_RUNTIME=${PLI_HAVE_LINUX_RISCV64_RUNTIME}
   PLI_HAVE_WINDOWS_X86_64_RUNTIME=${PLI_HAVE_WINDOWS_X86_64_RUNTIME}
   PLI_HAVE_WINDOWS_AARCH64_RUNTIME=${PLI_HAVE_WINDOWS_AARCH64_RUNTIME}
   PLI_HAVE_LLD_MACHO=${PLI_HAVE_LLD_MACHO})
@@ -621,7 +634,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
   else()
     # Debian/Ubuntu musl-dev: /usr/lib/x86_64-linux-musl/libc.a
-    foreach(_arch x86_64 aarch64)
+    foreach(_arch x86_64 aarch64 riscv64)
       if(EXISTS "/usr/lib/${_arch}-linux-musl/libc.a")
         set(_musl_libc "/usr/lib/${_arch}-linux-musl/libc.a")
         set(_musl_arch "${_arch}")
@@ -870,6 +883,11 @@ if(PLI_HAVE_LINUX_AARCH64_RUNTIME)
     /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu
     /INCLUDE:pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu_len)
 endif()
+if(PLI_HAVE_LINUX_RISCV64_RUNTIME)
+  target_link_options(pli PRIVATE
+    /INCLUDE:pli_embedded_rtplat_bc_riscv64_unknown_linux_gnu
+    /INCLUDE:pli_embedded_rtplat_bc_riscv64_unknown_linux_gnu_len)
+endif()
 if(PLI_HAVE_WINDOWS_X86_64_RUNTIME)
   target_link_options(pli PRIVATE
     /INCLUDE:pli_embedded_rtplat_bc_x86_64_pc_windows_gnu
@@ -1049,7 +1067,7 @@ endif()
 # Cross-target platform blobs: the portable blob is now universal (single host
 # build), so only the per-target platform TUs (fiber asm + seam + MinGW
 # overrides) are built per target. Always generated (PLI_CROSS_BITCODE removed).
-set(PLI_TARGETS "x86_64-unknown-linux-gnu;aarch64-unknown-linux-gnu;x86_64-pc-windows-gnu;aarch64-pc-windows-gnu")
+set(PLI_TARGETS "x86_64-unknown-linux-gnu;aarch64-unknown-linux-gnu;riscv64-unknown-linux-gnu;x86_64-pc-windows-gnu;aarch64-pc-windows-gnu")
 
 foreach(target ${PLI_TARGETS})
   string(REPLACE "-" "_" target_suffix "_${target}")
@@ -1071,6 +1089,8 @@ foreach(target ${PLI_TARGETS})
       set(_use_vendored 1)
     elseif(target STREQUAL "aarch64-unknown-linux-gnu" AND PLI_USE_VENDORED_LINUX_AARCH64_RUNTIME)
       set(_use_vendored 1)
+    elseif(target STREQUAL "riscv64-unknown-linux-gnu" AND PLI_USE_VENDORED_LINUX_RISCV64_RUNTIME)
+      set(_use_vendored 1)
     else()
       continue()
     endif()
@@ -1083,6 +1103,8 @@ foreach(target ${PLI_TARGETS})
       set(_vendored_src "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/x86_64-unknown-linux-gnu/pli_rtplat.bc")
     elseif(target STREQUAL "aarch64-unknown-linux-gnu")
       set(_vendored_src "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/aarch64-unknown-linux-gnu/pli_rtplat.bc")
+    elseif(target STREQUAL "riscv64-unknown-linux-gnu")
+      set(_vendored_src "${CMAKE_SOURCE_DIR}/runtime/platform/posix/vendored/riscv64-unknown-linux-gnu/pli_rtplat.bc")
     endif()
     add_custom_command(
       OUTPUT ${TARGET_BC_DIR}/pli_rtplat.bc
@@ -1108,6 +1130,8 @@ foreach(target ${PLI_TARGETS})
         list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/aarch64/rt_fiber_asm.c")
       elseif(target MATCHES "^x86_64")
         list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/x86_64/rt_fiber_asm.c")
+      elseif(target MATCHES "^riscv64")
+        list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/riscv64/rt_fiber_asm.c")
       else()
         list(APPEND TARGET_PLAT_SRCS "runtime/platform/unsupported/rt_fiber_asm.c")
       endif()
@@ -1122,7 +1146,7 @@ foreach(target ${PLI_TARGETS})
                 -I${CMAKE_SOURCE_DIR}/runtime
                 -O2
                 -ffunction-sections -fdata-sections
-                $<$<OR:$<STREQUAL:${target},x86_64-unknown-linux-gnu>,$<STREQUAL:${target},aarch64-unknown-linux-gnu>>:-fPIC>
+                $<$<OR:$<STREQUAL:${target},x86_64-unknown-linux-gnu>,$<STREQUAL:${target},aarch64-unknown-linux-gnu>,$<STREQUAL:${target},riscv64-unknown-linux-gnu>>:-fPIC>
                 -target ${target}
                 -o ${TARGET_BC_DIR}/${base}.bc
         DEPENDS ${CMAKE_SOURCE_DIR}/${src}

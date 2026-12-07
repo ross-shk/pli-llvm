@@ -18,6 +18,9 @@
 #if PLI_HAVE_LINUX_AARCH64_RUNTIME
 #include "embedded_rtplat_aarch64_unknown_linux_gnu.inc"
 #endif
+#if PLI_HAVE_LINUX_RISCV64_RUNTIME
+#include "embedded_rtplat_riscv64_unknown_linux_gnu.inc"
+#endif
 #if PLI_HAVE_WINDOWS_X86_64_RUNTIME
 #include "embedded_rtplat_x86_64_pc_windows_gnu.inc"
 #endif
@@ -71,6 +74,11 @@ std::vector<RuntimeBlob> getEmbeddedPlatformBlobs() {
   addBlobIfDefined(blobs, pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu,
                    pli_embedded_rtplat_bc_aarch64_unknown_linux_gnu_len,
                    "aarch64-unknown-linux-gnu");
+#endif
+#if PLI_HAVE_LINUX_RISCV64_RUNTIME
+  addBlobIfDefined(blobs, pli_embedded_rtplat_bc_riscv64_unknown_linux_gnu,
+                   pli_embedded_rtplat_bc_riscv64_unknown_linux_gnu_len,
+                   "riscv64-unknown-linux-gnu");
 #endif
 #if PLI_HAVE_WINDOWS_X86_64_RUNTIME
   addBlobIfDefined(blobs, pli_embedded_rtplat_bc_x86_64_pc_windows_gnu,
