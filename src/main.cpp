@@ -1270,18 +1270,6 @@ int main(int argc, char** argv) {
           }
           argStore.push_back(p);
         }
-        // COFF system libs (.lib) from target descriptor.
-        for (const std::string& s : desc.systemLibs) {
-          std::string p = sysrootPath(s);
-          if (p.empty()) {
-            std::cerr << "pli: incomplete sysroot (missing " << s << ") — cannot link\n";
-            removeTempObjects();
-            if (ownsSysrootDir)
-              pli::cleanupMaterializedSysroot(emb.dir);
-            return 1;
-          }
-          argStore.push_back(p);
-        }
         if (!buildSharedLib) {
           argStore.push_back("--subsystem=" + subsystem);
           // COFF dead-stripping: drop unreferenced sections. Mirrors ELF

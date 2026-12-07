@@ -5,10 +5,10 @@
 #include "llvm/ADT/SmallVector.h"
 
 extern "C" {
-unsigned __int64 __udivti3(unsigned __int64 a, unsigned __int64 b) {
+unsigned __int128 __udivti3(unsigned __int128 a, unsigned __int128 b) {
   return b != 0 ? a / b : 0;
 }
-unsigned __int64 __umodti3(unsigned __int64 a, unsigned __int64 b) {
+unsigned __int128 __umodti3(unsigned __int128 a, unsigned __int128 b) {
   return b != 0 ? a % b : 0;
 }
 

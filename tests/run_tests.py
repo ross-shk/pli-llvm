@@ -189,7 +189,53 @@ def _default_pli():
 
 
 PLI = os.environ.get("PLI", _default_pli())
-CLANG = os.environ.get("CLANG", "clang")
+def _default_clang():
+    import shutil, os
+    # Prefer a compiler whose toolchain directory is self-contained.
+    candidates = [
+        r"C:\Users\Nick\pli-deps\bin\clang.exe",
+        r"C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\gcc.exe",
+    ]
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    for cand in ("clang", "clang-cl", "gcc", "cc"):
+        p = shutil.which(cand)
+        if p:
+            return p
+    return "clang"
+CLANG = os.environ.get("CLANG", _default_clang())
+
+# Make sure the chosen compiler's own directory is on PATH (helper binaries).
+import os as _os
+_clang_dir = os.path.dirname(CLANG)
+if _clang_dir and _clang_dir not in _os.environ.get("PATH", ""):
+    _os.environ["PATH"] = _clang_dir + _os.pathsep + _os.environ.get("PATH", "")
+
+# On Windows, the bundled clang (pli-deps) does not know about the MSVC/Windows
+# SDK headers or the MSVC linker by default; expose them so driver tests that
+# compile/link C code (rt_platform, struct_mirror, multic, ...) work.
+import os as _os2, glob as _glob
+if _os2.name == "nt":
+    _sdk_incs = [
+        r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.39.33519\include",
+        r"C:\Program Files (x86)\Windows Kits\10\Include\10.0.22000.0\ucrt",
+        r"C:\Program Files (x86)\Windows Kits\10\Include\10.0.22000.0\um",
+        r"C:\Program Files (x86)\Windows Kits\10\Include\10.0.22000.0\shared",
+    ]
+    _paths = [p for p in _sdk_incs if _os2.path.isdir(p)]
+    _existing = _os2.environ.get("C_INCLUDE_PATH", "")
+    if _paths:
+        _os2.environ["C_INCLUDE_PATH"] = _os2.pathsep.join(_paths + ([_existing] if _existing else []))
+        _os2.environ["CPATH"] = _os2.environ["C_INCLUDE_PATH"]
+    # Avoid passing --rtlib=compiler-rt to pli (which rejects it) on MSVC targets.
+    if "CLANG_RT_BUILTINS" not in _os2.environ:
+        _os2.environ["CLANG_RT_BUILTINS"] = " "
+    for _link in _glob.glob(r"C:\Program Files (x86)\Microsoft Visual Studio\*\BuildTools\VC\Tools\MSVC\*\bin\HostX64\x64"):
+        if _os2.path.exists(_os2.path.join(_link, "link.exe")):
+            if _link not in _os2.environ.get("PATH", ""):
+                _os2.environ["PATH"] = _link + _os2.pathsep + _os2.environ.get("PATH", "")
+            break
 TYPES = ("driver", "exec", "diag", "ir")
 
 

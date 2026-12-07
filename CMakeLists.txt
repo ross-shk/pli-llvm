@@ -159,13 +159,13 @@ set(PLI_SOURCES
 # Compiler platform seam: exactly one host TU implements src/platform/pli_platform.h.
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   set(PLI_PLATFORM_SRC src/platform/windows/pli_platform.cpp)
+  list(APPEND PLI_SOURCES src/platform/windows/stubs.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(PLI_PLATFORM_SRC src/platform/posix/pli_platform.cpp)
 else()
   set(PLI_PLATFORM_SRC src/platform/unsupported/pli_platform.cpp)
 endif()
 list(APPEND PLI_SOURCES ${PLI_PLATFORM_SRC})
-list(APPEND PLI_SOURCES src/platform/windows/stubs.cpp)
 
 # Format every platform TU, not only the host-selected one.
 set(PLI_PLATFORM_ALL_SRCS
