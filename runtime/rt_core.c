@@ -72,6 +72,16 @@ int pli_system(const char *cmd, long long len) {
   return status;
 }
 
+/* Weak default: target platform bitcode that predates pli_plat_system falls
+ * back here. libc system() is not used: qemu-user cannot run posix_spawn
+ * (which system() uses internally) and segfaults. Return -1 (spawning not
+ * available); a strong platform-TU definition overrides this when present. */
+__attribute__((weak))
+int pli_plat_system(const char *cmd) {
+  (void)cmd;
+  return -1;
+}
+
 /* EMPTY() (ADR-200): returns a null AREA handle. The AREA is a pointer;
    an empty/null AREA is simply NULL. */
 char *pli_empty_area(void) {

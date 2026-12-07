@@ -165,12 +165,14 @@ else()
   set(PLI_PLATFORM_SRC src/platform/unsupported/pli_platform.cpp)
 endif()
 list(APPEND PLI_SOURCES ${PLI_PLATFORM_SRC})
+list(APPEND PLI_SOURCES src/platform/windows/stubs.cpp)
 
 # Format every platform TU, not only the host-selected one.
 set(PLI_PLATFORM_ALL_SRCS
   src/platform/windows/pli_platform.cpp
   src/platform/posix/pli_platform.cpp
-  src/platform/unsupported/pli_platform.cpp)
+  src/platform/unsupported/pli_platform.cpp
+  src/platform/windows/stubs.cpp)
 
 # P2: MLIR canary dialect sources (compiled only with PLI_ENABLE_MLIR=ON).
 # The canary is a synthetic operation that exercises the full MLIR pipeline

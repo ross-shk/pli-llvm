@@ -217,6 +217,7 @@ struct Type {
   ~Type() = default;
 
   bool operator==(const Type&) const; // defined below Member
+  bool operator!=(const Type&) const;
 
   bool isArray() const { return !dims.empty(); }
   bool isStruct() const { return k == TK::Struct; }
@@ -499,6 +500,7 @@ inline bool Type::operator==(const Type& o) const {
       return false;
   return true;
 }
+inline bool Type::operator!=(const Type& o) const { return !(*this == o); }
 
 inline Type Type::structTy(std::vector<Member> m) {
   Type t;

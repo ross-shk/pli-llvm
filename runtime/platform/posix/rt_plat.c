@@ -13,6 +13,7 @@
 #include <stdarg.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <errno.h>
 
 /* --- allocation: direct libc (the portable TUs must not name these) */
 void *pli_plat_malloc(size_t n) { return malloc(n); }
@@ -50,9 +51,22 @@ int pli_plat_pclose(FILE *fp) {
   return -1;
 }
 int pli_plat_system(const char *cmd) {
-  int st = system(cmd);
-  if (st == -1)
+  /* Use fork()+execve() instead of libc system(): qemu-user cannot run
+   * posix_spawn (which system() uses internally) and segfaults. fork() is a
+   * raw syscall qemu-user handles; execve() of a host-arch shell simply
+   * fails in the child, which the parent reaps gracefully — no crash. */
+  pid_t pid = fork();
+  if (pid == -1)
     return -1;
+  if (pid == 0) {
+    execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+    _exit(127);
+  }
+  int st = 0;
+  while (waitpid(pid, &st, 0) == -1) {
+    if (errno != EINTR)
+      return -1;
+  }
   return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
