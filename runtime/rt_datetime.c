@@ -48,7 +48,7 @@ void pli_adddays(char *dst, long long dstcap, const char *date, long long datele
     return;
   }
   long long z = days_from_civil(y, m, d) + days;
-  civil_from_days(z, &y, &m, &d);
+  civil_from_days(z, &y, (unsigned *)&m, (unsigned *)&d);
   fmt_ymd(dst, y, m, d);
   for (int i = 8; i < dstcap; ++i) dst[i] = ' ';
 }
