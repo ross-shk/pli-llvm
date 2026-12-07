@@ -46,11 +46,10 @@ jobs:
       - name: Set up MSVC env (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
-        with:
-          # Auto-detect VS version available on the GitHub Actions
-          # Windows runner. MSVC STL ABI is not stable across patch
-          # versions, so the local dev machine should match this CI
-          # runner to avoid stash crashes at pre-main.
+        # Auto-detect VS version available on the GitHub Actions
+        # Windows runner. MSVC STL ABI is not stable across patch
+        # versions, so the local dev machine should match this CI
+        # runner to avoid stash crashes at pre-main.
 
       - name: Report MSVC version (Windows)
         if: runner.os == 'Windows'
