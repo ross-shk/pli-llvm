@@ -7677,6 +7677,14 @@ void IRGen::emitStmt(HStmt* s) {
           deferCall("pli_display_decfixed", {toI64(v), i64(v.ty.scale)});
       } else if (v.ty.k == TK::FixedDec && v.ty.intBits() == 128) {
         emitWideDecOut("pli_display_decfixed128", v.reg, 0);
+      } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128 && v.ty.scale > 0) {
+        llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+        llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+        deferCall("pli_display_fixed_scaled128", {lo, hi, i64(v.ty.scale)});
+      } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128) {
+        llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+        llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+        deferCall("pli_display_fixed128", {lo, hi});
       } else if (v.ty.k == TK::FixedBin && v.ty.scale > 0) {
         // The stored integer is value*2^q; the runtime prints the point
         // (ADR-284).
@@ -10840,6 +10848,14 @@ void IRGen::emitPutDataScalar(HExpr* t, const std::string& name) {
       }
     } else if (v.ty.k == TK::FixedDec && v.ty.intBits() == 128) {
       emitWideDecOut("pli_put_list_decfixed128", v.reg, 0);
+    } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128 && v.ty.scale > 0) {
+      llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+      llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+      deferCall("pli_put_list_fixed_scaled128", {lo, hi, i64(v.ty.scale)});
+    } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128) {
+      llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+      llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+      deferCall("pli_put_list_fixed128", {lo, hi});
     } else if (v.ty.k == TK::FixedBin && v.ty.scale > 0) {
       // The stored integer is value*2^q; the runtime prints the point
       // (ADR-284).
@@ -11034,6 +11050,14 @@ void IRGen::emitPutListValue(const Val& v) {
       }
     } else if (v.ty.k == TK::FixedDec && v.ty.intBits() == 128) {
       emitWideDecOut("pli_put_list_decfixed128", v.reg, 0);
+    } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128 && v.ty.scale != 0) {
+      llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+      llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+      deferCall("pli_put_list_fixed_scaled128", {lo, hi, i64(v.ty.scale)});
+    } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128) {
+      llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+      llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+      deferCall("pli_put_list_fixed128", {lo, hi});
     } else if (v.ty.k == TK::FixedBin && v.ty.scale != 0) {
       // The stored integer is value*2^q; the runtime prints the point
       // (ADR-284). Negative scale handled by runtime (Y33-6003-0 §4.5).
@@ -15323,7 +15347,8 @@ Val IRGen::emitExpr(HExpr* e) {
         src->op == Tok::Slash) {
       Val av = emitExpr(src->a.get());
       Val bv = emitExpr(src->b.get());
-      if (av.ty.isFixed() && bv.ty.isFixed() && av.ty.scale == 0 && bv.ty.scale == 0) {
+      if (av.ty.isFixed() && bv.ty.isFixed() && av.ty.scale == 0 && bv.ty.scale == 0 &&
+        av.ty.intBits() <= 64 && bv.ty.intBits() <= 64) {
         Val v;
         v.ty = e->convTo;
         llvm::Value* ai = toI64(av, e->loc);
@@ -16540,7 +16565,8 @@ Val IRGen::emitExpr(HExpr* e) {
       // converted dividend precision p1. The divisor is zero-guarded before
       // the sdiv so the compute block always divides by a non-zero value.
       const bool dec = common.k == TK::FixedDec;
-      const int maxP = dec ? 31 : 63;
+      const bool wideBin = !dec && common.intBits() >= 128;
+      const int maxP = dec ? 31 : (wideBin ? 127 : 63);
       int p1 = a.ty.prec, q1 = a.ty.scale, q2 = b.ty.scale;
       if (!dec) {
         if (a.ty.k == TK::FixedDec) {
@@ -16555,11 +16581,18 @@ Val IRGen::emitExpr(HExpr* e) {
       // result width because |A_raw| < base^p1.
       llvm::Value* ai = av.reg;
       int up = maxP - p1;
-      if (up > 0)
-        ai = dec ? b_.CreateMul(ai, i128(pliPow10_128(up)), "dnum")
-                 : b_.CreateMul(ai, i64(1LL << up), "dnum");
+      if (up > 0) {
+        if (dec)
+          ai = b_.CreateMul(ai, i128(pliPow10_128(up)), "dnum");
+        else if (wideBin)
+          ai = b_.CreateMul(ai, intPowConst(b_.getInt128Ty(), 2, up), "dnum");
+        else
+          ai = b_.CreateMul(ai, i64(1LL << up), "dnum");
+      }
       llvm::Value* bi = bv.reg;
-      llvm::Value* z0 = dec ? i128(0) : i64(0);
+      if (wideBin && bi->getType()->getIntegerBitWidth() < 128)
+        bi = b_.CreateSExt(bi, b_.getInt128Ty(), "bext");
+      llvm::Value* z0 = dec ? i128(0) : (wideBin ? i128(0) : i64(0));
       llvm::Value* qv;
       if (auto* ci = llvm::dyn_cast<llvm::ConstantInt>(bi)) {
         if (ci->isZero())
@@ -16576,9 +16609,14 @@ Val IRGen::emitExpr(HExpr* e) {
         // A negative scale means the integer part is wider than the raw
         // quotient: scale it up into the scale-0 result. DECIMAL past the
         // 31-digit maximum raises FIXEDOVERFLOW (ADR-334); a BINARY value
-        // outside its 63-bit precision takes the SIZE path.
+        // outside its 63/127-bit precision takes the SIZE path.
         if (dec) {
           qv = checkedArith(Tok::Star, qv, i128(pliPow10_128(-dq)), true);
+        } else if (wideBin) {
+          llvm::Value* w = qv->getType()->getIntegerBitWidth() < 128 ? b_.CreateSExt(qv, b_.getInt128Ty(), "dnum") : qv;
+          w = b_.CreateMul(w, intPowConst(b_.getInt128Ty(), 2, -dq), "dnum");
+          w = fixedBinPrecTrap(w, maxP);
+          qv = w;
         } else {
           llvm::Value* w = b_.CreateSExt(qv, b_.getInt128Ty(), "dnum");
           w = b_.CreateMul(w, i128(pli_from_i64(1LL << -dq)), "dnum");

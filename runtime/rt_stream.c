@@ -1431,3 +1431,103 @@ void pli_get_reply(char *dst, long long cap) {
     dst[j] = ' ';
   rt_in_unlock();
 }
+
+/* 128-bit FIXED BINARY output (Phase 2): format an i128 stored integer. */
+static size_t format_fixed128(char *buf, size_t cap, PliI128 v) {
+  char *p = buf;
+  if (pli_isneg_s(v)) *p++ = '-';
+  PliU128 mag = pli_mag_s(v);
+  size_t n = pli_fmt128(p, cap - (size_t)(p - buf), mag);
+  p += n;
+  *p = '\0';
+  return (size_t)(p - buf);
+}
+
+static size_t format_fixed_scaled128(char *buf, size_t cap, PliI128 v, long long scale) {
+  char *p = buf;
+  if (scale == 0)
+    return format_fixed128(buf, cap, v);
+
+  if (scale < 0) {
+    long long abs_scale = -scale;
+    if (abs_scale > 62) abs_scale = 62;
+    unsigned long long factor = 1ULL << (unsigned)abs_scale;
+    PliU128 mag = pli_mag_s(v);
+    if (pli_isneg_s(v)) *p++ = '-';
+    PliU128 prod = pli_mul_u(mag, pli_u128(factor, 0u));
+    size_t n = pli_fmt128(p, cap - (size_t)(p - buf), prod);
+    p += n;
+    *p = '\0';
+    return (size_t)(p - buf);
+  }
+
+  if (scale > 62) scale = 62;
+  PliU128 mag = pli_mag_s(v);
+  int neg = pli_isneg_s(v);
+  if (neg) *p++ = '-';
+  unsigned long long factor = 1ULL << (unsigned)scale;
+  PliU128 ip, rem;
+  pli_divmod_u(mag, pli_u128(factor, 0u), &ip, &rem);
+  size_t n = pli_fmt128(p, cap - (size_t)(p - buf), ip);
+  p += n;
+  if (!pli_iszero_u(rem)) {
+    *p++ = '.';
+    char digit[64];
+    int cnt = 0;
+    while (!pli_iszero_u(rem) && cnt < 60) {
+      PliU128 r = pli_mul_u(rem, pli_u128(10u, 0u));
+      digit[cnt++] = (char)(pli_shr128(r, (int)scale) & 0xFu);
+#ifdef PLI_WIDE128_PORTABLE
+      rem.lo = r.lo & (factor - 1);
+      rem.hi = 0;
+#else
+      rem = (PliU128)((unsigned __int128)r & (factor - 1));
+#endif
+    }
+    for (int i = 0; i < cnt; ++i) *p++ = '0' + digit[i];
+  }
+  *p = '\0';
+  return (size_t)(p - buf);
+}
+
+void pli_put_list_fixed128(long long lo, long long hi) {
+  char buf[128];
+  PliI128 v = pli_to_s(pli_u128((uint64_t)lo, (uint64_t)hi));
+  size_t n = format_fixed128(buf, sizeof buf, v);
+  rt_out_lock();
+  separate();
+  rt_put_raw(buf, n);
+  rt_out_unlock();
+}
+
+void pli_display_fixed128(long long lo, long long hi) {
+  char buf[128];
+  PliI128 v = pli_to_s(pli_u128((uint64_t)lo, (uint64_t)hi));
+  size_t n = format_fixed128(buf, sizeof buf, v);
+  rt_out_lock();
+  display_begin();
+  rt_put_raw(buf, n);
+  display_end();
+  rt_out_unlock();
+}
+
+void pli_put_list_fixed_scaled128(long long lo, long long hi, long long scale) {
+  char buf[128];
+  PliI128 v = pli_to_s(pli_u128((uint64_t)lo, (uint64_t)hi));
+  size_t n = format_fixed_scaled128(buf, sizeof buf, v, scale);
+  rt_out_lock();
+  separate();
+  rt_put_raw(buf, n);
+  rt_out_unlock();
+}
+
+void pli_display_fixed_scaled128(long long lo, long long hi, long long scale) {
+  char buf[128];
+  PliI128 v = pli_to_s(pli_u128((uint64_t)lo, (uint64_t)hi));
+  size_t n = format_fixed_scaled128(buf, sizeof buf, v, scale);
+  rt_out_lock();
+  display_begin();
+  rt_put_raw(buf, n);
+  display_end();
+  rt_out_unlock();
+}

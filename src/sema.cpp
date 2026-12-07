@@ -308,7 +308,16 @@ Type arithResultType(const Type& a, const Type& b) {
   if (a.k == TK::Float || b.k == TK::Float)
     return Type::flt(std::max(a.k == TK::Float ? a.prec : 6, b.k == TK::Float ? b.prec : 6));
   int bits = std::max(a.intBits(), b.intBits());
-  int p = bits == 64 ? 63 : 31;
+  int p;
+  if (a.k == TK::FixedBin && b.k == TK::FixedBin)
+    p = bits >= 128 ? 127 : (bits >= 64 ? 63 : 31);
+  else if (a.k == TK::FixedBin || b.k == TK::FixedBin) {
+    int bp = a.k == TK::FixedBin ? a.prec : b.prec;
+    if (bp < 31) bp = 31;
+    if (bp > 127) bp = 127;
+    p = bp;
+  } else
+    p = bits == 64 ? 63 : 31;
   // A common DECIMAL type only when both operands are DECIMAL: FIXED BINARY
   // scale is 2-based (2^q) and must not be rescaled by powers of ten.
   bool dec = a.k == TK::FixedDec && b.k == TK::FixedDec;
@@ -374,7 +383,14 @@ static Type mulResultType(const Type& a, const Type& b) {
 // the maximum.
 static Type divResultType(const Type& a, const Type& b) {
   const bool bothDec = a.k == TK::FixedDec && b.k == TK::FixedDec;
-  const int maxP = bothDec ? 31 : 63;
+  const bool bothBin = a.k == TK::FixedBin && b.k == TK::FixedBin;
+  int maxP;
+  if (bothDec) maxP = 31;
+  else if (bothBin) maxP = std::max(a.intBits(), b.intBits()) >= 128 ? 127 : 63;
+  else {
+    int bp = a.k == TK::FixedBin ? a.prec : b.prec;
+    maxP = bp >= 64 ? 127 : 63;
+  }
   int p1 = a.prec, q1 = a.scale, q2 = b.scale;
   if (!bothDec && a.k != b.k) {
     // Mixed bases: IBM converts the DECIMAL operand to binary before the
@@ -395,7 +411,7 @@ static Type divResultType(const Type& a, const Type& b) {
   // carry a raw too small to represent it (1 / 2**-62 needs 124 raw bits).
   if (q < 0)
     q = 0;
-  return bothDec ? Type::fixedDec(31, q) : Type::fixedBin(63, q);
+  return bothDec ? Type::fixedDec(31, q) : Type::fixedBin(maxP, q);
 }
 
 // Cross-section (rule 126): a subscript list containing at least one '*'. The
@@ -8441,7 +8457,7 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
     // FLOAT is read as FLOAT DECIMAL, matching the ADR-343 source table;
     // Type does not retain the FLOAT base, so FLOAT BINARY stays a B11 tail.
     const bool dec = a.k == TK::FixedDec || a.k == TK::Float;
-    const int maxP = dec ? 31 : 63;
+    const int maxP = dec ? 31 : 127;
     if (p < 1 || p > maxP) {
       d_.error(e->args[1]->loc, "FIXED precision must be between 1 and " + std::to_string(maxP),
                "(123)");

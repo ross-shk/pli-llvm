@@ -15003,3 +15003,18 @@ ENTRY OPTIONS list; apply it in sema when computing `sym->irName` and
 **Consequences.** Existing lowercase-default tests keep passing; EXTCASE only
 affects symbol spelling. ASIS is treated as uppercase because the lexer folds
 identifiers to uppercase (CASE(ASIS) compiler option not implemented).
+
+## ADR-403 — FIXED BINARY precision extended to 127 (16-byte integers)
+
+**Context.** z/OS 6.2 permits `FIXED BINARY(p)` with `p` up to 127, stored
+in 16 bytes. The compiler already used i128 storage for wide DECIMAL, so the
+storage width, type promotion, arithmetic, conversion, overflow traps, and
+list-directed/DISPLAY I/O are extended to serve `FIXED BINARY(64..127)`.
+
+**Decision.** Raise the declared precision limit for `FIXED BINARY` from 63 to
+127; `Type::intBits()` maps precision 64..127 to 128. Sema result types and
+division use 127 for wide binary operands. IRGen lowers arithmetic in i128
+with the existing `checkedArith` overflow path, conversions use i128/i256 as
+needed, and list-directed/DISPLAY I/O use new `pli_*_fixed128` runtime
+routines passing the value as (lo, hi) halves. `FIXED BINARY` scale limits
+remain 0..62.
