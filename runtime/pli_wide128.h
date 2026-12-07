@@ -254,13 +254,18 @@ static inline void pli_divmod_u(PliU128 n, PliU128 d, PliU128 *q, PliU128 *r) {
 
 /* Divide *v by 10 in place; return the remainder. Used for decimal output. */
 static inline unsigned pli_divmod10(PliU128 *v) {
+#ifdef PLI_WIDE128_PORTABLE
   PliU128 q, r;
   pli_divmod_u(*v, pli_u128(10u, 0u), &q, &r);
   *v = q;
-#ifdef PLI_WIDE128_PORTABLE
   return (unsigned)r.lo;
 #else
-  return (unsigned)r;
+  /* On native __int128 targets, divide directly: the pli_u128(10u,0u)
+   * construction is miscompiled by this clang-cl (shift by 64 of a zero
+   * value is folded incorrectly), so use the literal 10 directly. */
+  unsigned __int128 n = *v;
+  *v = n / 10;
+  return (unsigned)(n % 10);
 #endif
 }
 
