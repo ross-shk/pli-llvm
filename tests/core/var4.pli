@@ -1,0 +1,8 @@
+ var4: proc options(main);
+    dcl s char(10) varying4 init('abc');
+    dcl v char(10) var4 init('xyz');
+    if (length(s) = 3 & length(v) = 3) then
+       put skip list('PASS');
+    else
+       put skip list('FAIL');
+ end var4;

@@ -1,0 +1,10 @@
+ aligned_n: proc options(main);
+    dcl x fixed bin(31) aligned(16);
+    dcl y char(4) aligned(8);
+    x = 42;
+    y = 'ABCD';
+    if (x = 42) then
+       put skip list('PASS');
+    else
+       put skip list('FAIL');
+ end aligned_n;

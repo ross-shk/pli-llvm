@@ -168,6 +168,7 @@ struct Type {
   // the VARYING storage/operations; only the by-value C-entry boundary
   // NUL-terminates. Deliberately not part of type equivalence.
   bool varyingz = false;
+  bool varying4 = false; // VARYING4 (z/OS 6.2); storage alias of VARYING in this compiler
   // Adjustable CHARACTER length (rule (18)): `CHAR(*)` on a parameter whose
   // length comes from the caller's actual argument at call time, passed as a
   // hidden i64 length argument (mirrors the `*` adjustable array extent).
@@ -472,6 +473,7 @@ inline Type& Type::operator=(const Type& o) {
   wideDec = o.wideDec;
   varying = o.varying;
   varyingz = o.varyingz;
+  varying4 = o.varying4;
   starLen = o.starLen;
   controlled = o.controlled;
   unaligned = o.unaligned;

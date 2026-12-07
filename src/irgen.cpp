@@ -4927,7 +4927,9 @@ void IRGen::emitGlobals() {
     auto link = s->external ? llvm::GlobalValue::CommonLinkage : llvm::GlobalValue::InternalLinkage;
     if (s->external)
       ginit = llvm::ConstantAggregateZero::get(gt);
-    auto* g = new llvm::GlobalVariable(mod_, gt, false, link, ginit, s->irName.substr(1));
+     auto* g = new llvm::GlobalVariable(mod_, gt, false, link, ginit, s->irName.substr(1));
+     if (s->ty.align > 0)
+       g->setAlignment(llvm::Align(s->ty.align));
     symAddr_[s] = g;
   }
 }
@@ -5013,8 +5015,11 @@ void IRGen::allocaLocals(HProc* p) {
       dynLen_[s] = len;
     } else {
       a = entryAlloca(llvmTy(s->ty), s->irName.substr(1));
-    }
-    // P2: tag plain AUTOMATIC allocas with alias-disjoint facts so LLVM
+     }
+     if (auto* ai = llvm::dyn_cast<llvm::AllocaInst>(a))
+       if (s->ty.align > 0)
+         ai->setAlignment(llvm::Align(s->ty.align));
+     // P2: tag plain AUTOMATIC allocas...
     // knows loads through this pointer cannot be clobbered by calls or
     // stores via unrelated pointers (exercises LICM + LAA). Only plain
     // automatic locals qualify — the alias taxonomy (ADR-265) decides which

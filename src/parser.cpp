@@ -147,7 +147,7 @@ static void parseDecConstant(const std::string& text, Expr& e) {
 static bool isScalarTypeWord(const std::string& w) {
   return w == "FIXED" || w == "FLOAT" || w == "BINARY" || w == "BIN" || w == "DECIMAL" || w == "DEC" ||
          w == "CHARACTER" || w == "CHAR" || w == "BIT" || w == "VARYING" || w == "VAR" ||
-         w == "VARYINGZ" || w == "VARZ" || w == "ALIGNED" || w == "UNALIGNED" ||
+          w == "VARYINGZ" || w == "VARZ" || w == "VARYING4" || w == "VAR4" || w == "ALIGNED" || w == "UNALIGNED" ||
          w == "POINTER" || w == "PTR" || w == "AREA" || w == "OFFSET";
 }
 
@@ -2200,7 +2200,15 @@ bool Parser::parseScalarAttr(AttrBag& bag, const char* rule) {
     }
     return true;
   }
-  if (w == "VARYINGZ" || w == "VARZ") {
+   if (w == "VARYING4" || w == "VAR4") {
+     // VARYING4 (z/OS 6.2): 4-byte length prefix; this compiler stores VARYING
+     // with an i32 length, so it is an alias of VARYING here.
+     bag.varying = true;
+     bag.varying4 = true;
+     advance();
+     return true;
+   }
+   if (w == "VARYINGZ" || w == "VARZ") {
     // VARYINGZ (IBM Enterprise PL/I extension, ADR-168): a NUL-terminated
     // varying CHARACTER string. Reuse VARYING storage/operations and mark the
     // extra flag; the by-value C ABI boundary NUL-terminates. `VARZ` is the
@@ -2483,9 +2491,12 @@ void Parser::parseDeclTail(DeclItem& item) {
          advance();
          if (at(Tok::LParen)) {
            advance();
-           if (at(Tok::Number)) {
-             bag.alignedN = (int)std::stoll(cur().text);
-             advance();
+            if (at(Tok::Number)) {
+              int v = (int)std::stoll(cur().text);
+              if (v <= 0 || (v & (v - 1)) != 0)
+                d_.error(cur().loc, "ALIGNED alignment must be a power of two", "(15)");
+              bag.alignedN = v;
+              advance();
            } else {
              d_.error(cur().loc, "expected an alignment value in ALIGNED(...)", "(15)");
            }
@@ -3158,6 +3169,8 @@ void Parser::parseDeclTail(DeclItem& item) {
     d_.error(item.loc, "VARYING requires CHARACTER or BIT", "(15)");
   if (bag.varyingz && !bag.character)
     d_.error(item.loc, "VARYINGZ requires CHARACTER", "(15)");
+  if (bag.varying4 && !bag.character && !bag.bit)
+    d_.error(item.loc, "VARYING4 requires CHARACTER or BIT", "(15)");
   if (bag.pointer &&
       (bag.character || bag.bit || bag.fixed || bag.floating || bag.binary || bag.decimal))
     d_.error(item.loc, "POINTER cannot be combined with a data attribute", "(15)");
@@ -3233,6 +3246,7 @@ void Parser::parseDeclTail(DeclItem& item) {
     // size at call time. VARYING stays diagnosed there (deferred).
     item.ty = Type::chr(bag.slen > 0 ? bag.slen : 1, bag.varying);
     item.ty.varyingz = bag.varyingz;
+    item.ty.varying4 = bag.varying4;
     if (bag.starLen)
       item.ty.starLen = true;
     item.slenExpr = std::move(bag.slenExpr);
@@ -3392,7 +3406,7 @@ bool Parser::tryParseDimension(std::vector<Dim>& out, std::vector<ExprP>& dynBou
   auto isAttrWord = [&](const std::string& w) {
     return w == "FIXED" || w == "FLOAT" || w == "BINARY" || w == "BIN" || w == "BIN" || w == "DECIMAL" || w == "DEC" ||
            w == "DEC" || w == "CHARACTER" || w == "CHAR" || w == "CHAR" || w == "BIT" || w == "VARYING" || w == "VAR" ||
-           w == "VARYINGZ" || w == "VAR" || w == "VARZ" || w == "STATIC" || w == "AUTOMATIC" || w == "AUTO" ||
+            w == "VARYINGZ" || w == "VAR" || w == "VARZ" || w == "VARYING4" || w == "VAR4" || w == "STATIC" || w == "AUTOMATIC" || w == "AUTO" ||
            w == "AUTO" || w == "ALIGNED" || w == "UNALIGNED" || w == "INTERNAL" || w == "INT" || w == "INITIAL" || w == "INIT" ||
            w == "INIT" || w == "VALUE" || w == "TYPE" || w == "EXTERNAL" || w == "EXT" || w == "EXT" ||
            w == "OPTIONAL" || w == "POINTER" || w == "PTR" || w == "PTR" || w == "BASED" || w == "CONTROLLED" || w == "CTL" ||
@@ -3662,7 +3676,8 @@ bool Parser::parseDescriptorType(Type& out) {
   if (bag.character) {
     if (hasStar) {
       out = Type::chr(bag.slen > 0 ? bag.slen : 1, bag.varying);
-      out.varyingz = bag.varyingz;
+       out.varyingz = bag.varyingz;
+       out.varying4 = bag.varying4;
       if (bag.starLen)
         out.starLen = true;
       out.controlled = bag.controlled;
