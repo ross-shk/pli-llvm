@@ -4,6 +4,9 @@
 # in the working tree on every platform.
 *.sh text eol=lf
 
+# Pins files are parsed by awk on Linux; CRLF breaks URL construction.
+*.pins text eol=lf
+
 # Sourced shell fragments (*.inc) are not matched by *.sh; dash rejects their
 # CRLF line endings when a Windows checkout is built/tested under WSL.
 *.inc text eol=lf
