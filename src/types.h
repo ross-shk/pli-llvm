@@ -182,7 +182,9 @@ struct Type {
   // struct. Only meaningful when k == TK::Struct; nested members inherit it
   // unless they carry an explicit ALIGNED. Part of type equivalence because a
   // packed and an aligned structure with the same members have different layout.
-  bool unaligned = false;
+   bool unaligned = false;
+   // ALIGNED(n) explicit alignment override (z/OS 6.2); 0 = natural/default.
+   int align = 0;
   // IMAGINARY (IBM Enterprise PL/I extension, ADR-364): a COMPLEX-typed variable
   // whose real part is always zero; a real value assigned to it is stored as
   // (0, value). Deliberately not part of type equivalence.
@@ -358,8 +360,8 @@ struct Type {
   // PL/I maximum of 31 digits) so accumulators like grand DECIMAL(25,2) over
   // 30M iterations don't overflow (ADR-191).
   int intBits() const {
-    if (k == TK::FixedBin)
-      return prec <= 31 ? 32 : 64;
+     if (k == TK::FixedBin)
+       return prec <= 31 ? 32 : (prec <= 63 ? 64 : 128);
     if (k == TK::FixedDec) {
       if (wideDec)
         return 128;

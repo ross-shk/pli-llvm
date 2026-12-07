@@ -1,0 +1,5 @@
+ test: proc options(main);
+    dcl x fixed bin(31) jsonnull;
+    dcl y aligned(8) fixed bin(31);
+    put skip list('PASS');
+ end test;

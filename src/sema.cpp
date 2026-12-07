@@ -8432,7 +8432,7 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
       return true;
     }
     if (haveP) {
-      const int maxP = bin ? 63 : 31;
+       const int maxP = bin ? 127 : 31;
       if (p < 1 || p > maxP) {
         d_.error(e->args[1]->loc,
                  std::string(nm) + " precision must be between 1 and " + std::to_string(maxP),

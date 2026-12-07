@@ -2462,13 +2462,24 @@ void Parser::parseDeclTail(DeclItem& item) {
         item.entryVariable = true;
         continue;
       }
-      if (w == "ALIGNED") {
-        // ALIGNED (rule (15)) is the default LLVM struct layout; an explicit
-        // ALIGNED re-aligns a member inside an UNALIGNED structure (ADR-169).
-        bag.aligned = true;
-        advance();
-        continue;
-      }
+       if (w == "ALIGNED") {
+         // ALIGNED (rule (15)) is the default LLVM struct layout; an explicit
+         // ALIGNED re-aligns a member inside an UNALIGNED structure (ADR-169).
+         // ALIGNED(n) (z/OS 6.2) overrides the alignment of the item.
+         bag.aligned = true;
+         advance();
+         if (at(Tok::LParen)) {
+           advance();
+           if (at(Tok::Number)) {
+             bag.alignedN = (int)std::stoll(cur().text);
+             advance();
+           } else {
+             d_.error(cur().loc, "expected an alignment value in ALIGNED(...)", "(15)");
+           }
+           expect(Tok::RParen, "(15)");
+         }
+         continue;
+       }
       if (w == "UNALIGNED") {
         // UNALIGNED (IBM Enterprise PL/I extension, ADR-169): pack a structure's
         // members with no inter-member padding to match a C packed struct.
@@ -2851,14 +2862,22 @@ void Parser::parseDeclTail(DeclItem& item) {
         bag.complex = true;
         continue;
       }
-      if (w == "IMAGINARY") {
-        // IMAGINARY (IBM Enterprise PL/I extension, ADR-364): arithmetic data
-        // stored as COMPLEX with a zero real part; a real value assigned to it
-        // becomes (0, value).
-        advance();
-        bag.imaginary = true;
-        continue;
-      }
+       if (w == "IMAGINARY") {
+         // IMAGINARY (IBM Enterprise PL/I extension, ADR-364): arithmetic data
+         // stored as COMPLEX with a zero real part; a real value assigned to it
+         // becomes (0, value).
+         advance();
+         bag.imaginary = true;
+         continue;
+       }
+       if (w == "JSONNULL") {
+         // JSONNULL (z/OS 6.2): item is emitted as JSON null by JSONPUT*.
+         // No runtime effect here (JSON built-ins are out of scope); accepted
+         // as metadata.
+         advance();
+         bag.jsonNull = true;
+         continue;
+       }
       if (w == "CONTROLLED" || w == "CTL" || w == "CTL") {
         // controlled-attribute (rule (15), ADR-140): storage managed by an
         // explicit generation stack; consumed like the other storage classes.
@@ -3180,8 +3199,12 @@ void Parser::parseDeclTail(DeclItem& item) {
   }
   item.ty.dims = arrDims;
   item.controlled = bag.controlled;
-  item.aligned = bag.aligned;
-  item.unaligned = bag.unaligned;
+   item.aligned = bag.aligned;
+   item.unaligned = bag.unaligned;
+   item.alignN = bag.alignedN;
+   item.jsonNull = bag.jsonNull;
+   item.ty.align = bag.alignedN;
+   item.ty.unaligned = bag.unaligned;
   item.area = bag.area;
   item.areaSize = std::move(bag.areaSize);
   item.areaStar = bag.areaStar;
