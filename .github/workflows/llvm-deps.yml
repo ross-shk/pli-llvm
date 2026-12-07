@@ -47,12 +47,10 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          # Pin the MSVC toolset so the hermetic stash is built with the same
-          # STL as local dev machines (local VS 2022 ships MSVC 14.39, i.e.
-          # VS 2022 17.9.x). MSVC STL is not ABI-stable across patch versions,
-          # so CI must match local or the stash crashes at pre-main
-          # (std::recursive_mutex / mtx_do_lock null-deref).
-          vsVersion: 17.9
+          # Auto-detect VS version available on the GitHub Actions
+          # Windows runner. MSVC STL ABI is not stable across patch
+          # versions, so the local dev machine should match this CI
+          # runner to avoid stash crashes at pre-main.
 
       - name: Report MSVC version (Windows)
         if: runner.os == 'Windows'
