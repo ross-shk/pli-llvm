@@ -44,8 +44,10 @@ jobs:
           - os: windows-latest
             plat: windows-x86_64
     runs-on: ${{ matrix.os }}
-    if: github.event.inputs.platform == 'all' || matrix.plat == github.event.inputs.platform
     steps:
+      - name: Skip non-matching platform
+        if: github.event.inputs.platform != 'all' && matrix.plat != github.event.inputs.platform
+        run: exit 0
       - uses: actions/checkout@v4
 
       - name: Install toolchain build prereqs (Ubuntu)
