@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM
+# CI: regenerate the vendored Darwin (arm64) platform runtime blob on macOS.
+# Runs only on macOS (Apple SDK required). Trigger manually via workflow_dispatch
+# when runtime/ sources change and platform/darwin-runtime/ needs to be
+# rebuilt. Uploads the regenerated blobs as an artifact for review/commit.
+name: gen-darwin-runtime
+on:
+  workflow_dispatch:
+
+jobs:
+  gen:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned static LLVM stash (macOS)
+        run: |
+          brew install zstd
+          sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps"
+          echo "$HOME/pli-deps/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Darwin runtime
+        run: |
+          python scripts/gen_darwin_runtime.py \
+            --llvm-bindir "$HOME/pli-deps/bin" \
+            --out platform/darwin-runtime
+
+      - name: Upload regenerated runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: darwin-runtime
+          path: platform/darwin-runtime
+          retention-days: 14

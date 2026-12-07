@@ -145,7 +145,7 @@ jobs:
           # (.github/workflows/llvm-deps.yml, workflow_dispatch); the pins
           # carry its checksums (scripts/llvm_static.pins).
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DPLI_ZSTD_ROOT="$HOME/pli-deps" -DPLI_ZLIB_ROOT="$ZLIB_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DPLI_ZSTD_ROOT="$HOME/pli-deps" -DPLI_ZLIB_ROOT="$ZLIB_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           else
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           fi
