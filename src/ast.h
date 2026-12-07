@@ -159,7 +159,9 @@ struct DeclItem {
    bool aligned = false;   // ALIGNED (rule (15)): natural layout (the default)
    bool unaligned = false; // UNALIGNED packed layout (ADR-169)
    int alignN = 0;         // ALIGNED(n) explicit alignment override (z/OS 6.2)
-   bool jsonNull = false;  // JSONNULL metadata (z/OS 6.2)
+    bool jsonNull = false;  // JSONNULL metadata (z/OS 6.2)
+    bool initAcross = false; // INITACROSS rows (z/OS 6.2); see initAcrossRows
+    std::vector<InitItem> initAcrossRows; // each top-level item is a Group = one array element
   bool optional = false;  // OPTIONAL parameter (extension); valid only on parameters
   // A dynamic (runtime-extent) array that is a structure member (rule 13): its
   // field path (the indices memberAddr walks) and its bound expressions. The
@@ -612,6 +614,11 @@ inline DeclItem cloneDeclItem(const DeclItem& base) {
   r.offsetRef = base.offsetRef;
   r.aligned = base.aligned;
   r.unaligned = base.unaligned;
+  r.alignN = base.alignN;
+  r.jsonNull = base.jsonNull;
+  r.initAcross = base.initAcross;
+  for (const auto& it : base.initAcrossRows)
+    r.initAcrossRows.push_back(cloneInitItem(it));
   r.optional = base.optional;
   r.isCondition = base.isCondition;
   r.entryVariable = base.entryVariable;

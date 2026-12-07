@@ -4892,8 +4892,23 @@ void IRGen::emitGlobals() {
       gt = llvm::ArrayType::get(llvmTy(t.elementType()), (unsigned)arrayExtent(t));
       if (!s->initElems.empty()) {
         std::vector<llvm::Constant*> els;
-        for (Expr* e : s->initElems)
-          els.push_back(scalarInitConstant(t.elementType(), e));
+        const Type& et = t.elementType();
+        if (et.isStruct()) {
+          size_t extent = (size_t)arrayExtent(t);
+          size_t leaves = extent ? s->initElems.size() / extent : s->initElems.size();
+          for (size_t i = 0; i < extent; ++i) {
+            std::vector<llvm::Constant*> lc;
+            llvm::StructType* sty = llvm::cast<llvm::StructType>(llvmTy(et));
+            for (size_t k = 0; k < leaves; ++k) {
+              Expr* e = s->initElems[i * leaves + k];
+              lc.push_back(scalarInitConstant(e->ty, e));
+            }
+            els.push_back(llvm::ConstantStruct::get(sty, lc));
+          }
+        } else {
+          for (Expr* e : s->initElems)
+            els.push_back(scalarInitConstant(t.elementType(), e));
+        }
         ginit = llvm::ConstantArray::get(llvm::cast<llvm::ArrayType>(gt), els);
       } else if (t.elementType().isEvent()) {
         // A STATIC EVENT array starts complete (1) per element (rule (79)).
@@ -5352,15 +5367,27 @@ void IRGen::emitInitials(HProc* p) {
         const Type& et = sym->ty.elementType();
         llvm::Type* aty = llvm::ArrayType::get(llvmTy(et), (unsigned)arrayExtent(sym->ty));
         llvm::Value* base = addressOf(sym);
-        int i = 0;
-        for (Expr* e : sym->initElems) {
-          llvm::Value* idx = i32(i++);
-          llvm::Value* p = b_.CreateGEP(aty, base, {i32(0), idx}, "init.el");
-          Val v = initValue(et, e);
-          if (et.isChar()) {
-            storeCharTo(p, et, v, item.loc, false);
-          } else {
-            storeScalarTo(p, et, v, false);
+        if (et.isStruct()) {
+          size_t extent = (size_t)arrayExtent(sym->ty);
+          size_t leaves = extent ? sym->initElems.size() / extent : sym->initElems.size();
+          for (size_t i = 0; i < extent; ++i) {
+            std::vector<Expr*> sub(sym->initElems.begin() + i * leaves,
+                                    sym->initElems.begin() + (i + 1) * leaves);
+            llvm::Value* ep = b_.CreateGEP(aty, base, {i32(0), i32((int)i)}, "init.el");
+            size_t idx = 0;
+            emitStructInitValues(ep, et, sub, idx, item.loc);
+          }
+        } else {
+          int i = 0;
+          for (Expr* e : sym->initElems) {
+            llvm::Value* idxv = i32(i++);
+            llvm::Value* p = b_.CreateGEP(aty, base, {i32(0), idxv}, "init.el");
+            Val v = initValue(et, e);
+            if (et.isChar()) {
+              storeCharTo(p, et, v, item.loc, false);
+            } else {
+              storeScalarTo(p, et, v, false);
+            }
           }
         }
         continue;
@@ -15443,6 +15470,24 @@ Val IRGen::emitExpr(HExpr* e) {
         llvm::Value* elem = arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, e->loc);
         llvm::Value* addr = elementMemberAddr(e->sym, e->memberPath, elem);
         const Type& el = e->ty;
+        if (el.isChar()) {
+          if (el.varying) {
+            llvm::Value* dp = b_.CreateStructGEP(llvmTy(el), addr, 1, "mvdata");
+            llvm::Value* lp = b_.CreateStructGEP(llvmTy(el), addr, 0, "mvlenp");
+            llvm::LoadInst* l32 = b_.CreateLoad(b_.getInt32Ty(), lp, "ml32");
+            if (packedMemberPath(e->sym->ty.elementType(), e->memberPath))
+              l32->setAlignment(llvm::Align(1));
+            v.ty = el;
+            v.ptr = dp;
+            v.len = b_.CreateSExt(l32, b_.getInt64Ty(), "ml64");
+            return v;
+          } else {
+            v.ty = el;
+            v.ptr = addr;
+            v.len = i64(el.len);
+            return v;
+          }
+        }
         llvm::LoadInst* r = b_.CreateLoad(llvmTy(el), addr, "aosld");
         if (packedMemberPath(e->sym->ty.elementType(), e->memberPath))
           r->setAlignment(llvm::Align(1));

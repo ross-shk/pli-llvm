@@ -2010,6 +2010,8 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
         st.unaligned = unaligned;
         st.isUnion = it.unionAttr; // UNION overlay (ADR-202): members share offset 0
         st.dims = it.ty.dims;      // an array of structures: keep the level item's dimension
+        // debug
+        // (no-op)
         return st;
       };
       // Declare each top-level item (no parent) as a variable; members are
@@ -2739,6 +2741,65 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
             if (!item.slenExpr->ty.isNumeric())
               d_.error(item.slenExpr->loc, "CHARACTER length must be numeric", "(18)");
           }
+        }
+        if (item.initAcross) {
+          // INITACROSS (z/OS 6.2): each row is one array element; its values
+          // fill the structure members in declaration order.
+          if (!item.ty.isArray() || item.ty.dims.size() != 1 || !item.ty.isStruct())
+            d_.error(item.loc, "INITACROSS requires a one-dimensional array of structures", "(26)");
+          else if (item.init || !item.initItems.empty() || item.initCall || item.valueInit)
+            d_.error(item.loc, "INITACROSS cannot be combined with INITIAL or VALUE", "(26)");
+          else {
+            long long n = elementCount(item.ty);
+            if ((long long)item.initAcrossRows.size() != n)
+              d_.error(item.loc, "INITACROSS supplies " + std::to_string(item.initAcrossRows.size()) +
+                                     " element(s) for an array of " + std::to_string(n) + " element(s)",
+                       "(26)");
+            else {
+              size_t nMembers = item.ty.members.size();
+              bool ok = true;
+              std::vector<Expr*> elems;
+              for (auto& row : item.initAcrossRows) {
+                if (row.kind != InitItem::Group) {
+                  ok = false;
+                  break;
+                }
+                if (row.items.size() != nMembers) {
+                  d_.error(item.loc, "INITACROSS element count does not match the structure members", "(26)");
+                  ok = false;
+                  break;
+                }
+                for (size_t j = 0; j < nMembers; ++j) {
+                  const Type& mt = item.ty.members[j]->ty;
+                  if (mt.isStruct() || mt.isArray()) {
+                    d_.error(item.loc, "INITACROSS members must be scalars", "(26)");
+                    ok = false;
+                    break;
+                  }
+                  if (row.items[j].kind != InitItem::Value || !row.items[j].value) {
+                    d_.error(item.loc, "INITACROSS values must be constants", "(26)");
+                    ok = false;
+                    break;
+                  }
+                  if (Expr* f = foldInitialConstant(row.items[j].value.get(), mt, item.loc)) {
+                    elems.push_back(f);
+                  } else {
+                    d_.error(item.loc, "INITACROSS value is not compatible with member", "(26)");
+                    ok = false;
+                    break;
+                  }
+                }
+                if (!ok) break;
+              }
+              if (ok) {
+                item.sym->initElems = std::move(elems);
+                if (item.sym->isStatic)
+                  checkStaticConstants(item.sym->initElems);
+              }
+            }
+          }
+          item.initAcross = false;
+          // keep initAcrossRows alive: initElems stores non-owning pointers into it
         }
         if (item.ty.isStruct() &&
             (!item.initItems.empty() || structHasMemberInit(items, children, idx))) {

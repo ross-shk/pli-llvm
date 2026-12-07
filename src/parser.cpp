@@ -2431,6 +2431,20 @@ void Parser::parseDeclTail(DeclItem& item) {
         }
         continue;
       }
+      if (w == "INITACROSS") {
+        // INITACROSS (z/OS 6.2): array-of-structure initializer convenience.
+        // Stored as rows; sema transposes into per-member INITIAL lists.
+        if (item.init || !item.initItems.empty() || item.initCall || item.valueInit)
+          d_.error(cur().loc, "INITACROSS cannot be combined with INITIAL or VALUE", "(26)");
+        advance();
+        if (!eat(Tok::LParen)) {
+          d_.error(cur().loc, "expected '(' after INITACROSS", "(26)");
+          continue;
+        }
+        item.initAcrossRows = parseInitialList(/*topLevel=*/true);
+        item.initAcross = true;
+        continue;
+      }
       if (w == "TYPE") {
         // TYPE <alias> (extension, ADR-114): the declaration takes its type
         // from a defined alias. Combining it with explicit data attributes
@@ -3413,7 +3427,7 @@ bool Parser::tryParseDimension(std::vector<Dim>& out, std::vector<ExprP>& dynBou
            w == "CTL" || w == "AREA" || w == "OFFSET" || w == "VARIABLE" || w == "TASK" ||
            w == "EVENT" || w == "CELL" || w == "UNION" || w == "SECONDARY" || w == "PICTURE" || w == "PIG" ||
            w == "PIC" || w == "LABEL" || w == "COMPLEX" || w == "CPLX" || w == "CPLX" || w == "REAL" ||
-           w == "LIKE" || w == "FILE" || w == "ENTRY" || w == "DEFINED" || w == "DEF" || w == "DEF";
+           w == "LIKE" || w == "FILE" || w == "ENTRY" || w == "DEFINED" || w == "DEF" || w == "DEF" || w == "INITACROSS";
   };
   if (at(Tok::Word) && isAttrWord(cur().text)) {
     out = std::move(axes);
