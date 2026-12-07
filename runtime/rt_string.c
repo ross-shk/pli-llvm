@@ -208,13 +208,13 @@ void pli_low(char *dst, long long n) { pli_memset(dst, 0x00, (size_t)n); }
 /* DATE(): write the current local date as 'YYYYMMDD'. */
 void pli_date(char *buf, long long cap) {
   time_t now = pli_plat_time(NULL);
-  struct tm tmv;
-  pli_plat_localtime(&now, &tmv);
+  union { struct tm t; char _pad[64]; } tmv;
+  pli_plat_localtime(&now, &tmv.t);
   char tmp[16];
   int n = 0;
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_year + 1900, 4);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_mon + 1, 2);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_mday, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_year + 1900, 4);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_mon + 1, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_mday, 2);
   long long i = 0;
   for (; i < cap && i < n; ++i) buf[i] = tmp[i];
   for (; i < cap; ++i) buf[i] = ' ';
@@ -223,13 +223,13 @@ void pli_date(char *buf, long long cap) {
 /* TIME(): write the current local time as 'HHMMSS'. */
 void pli_time(char *buf, long long cap) {
   time_t now = pli_plat_time(NULL);
-  struct tm tmv;
-  pli_plat_localtime(&now, &tmv);
+  union { struct tm t; char _pad[64]; } tmv;
+  pli_plat_localtime(&now, &tmv.t);
   char tmp[16];
   int n = 0;
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_hour, 2);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_min, 2);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_sec, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_hour, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_min, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_sec, 2);
   long long i = 0;
   for (; i < cap && i < n; ++i) buf[i] = tmp[i];
   for (; i < cap; ++i) buf[i] = ' ';
@@ -238,16 +238,16 @@ void pli_time(char *buf, long long cap) {
 /* DATETIME(): write the current local date and time as 'YYYYMMDDHHMMSS' (14 chars). */
 void pli_datetime(char *buf, long long cap) {
   time_t now = pli_plat_time(NULL);
-  struct tm tmv;
-  pli_plat_localtime(&now, &tmv);
+  union { struct tm t; char _pad[64]; } tmv;
+  pli_plat_localtime(&now, &tmv.t);
   char tmp[32];
   int n = 0;
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_year + 1900, 4);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_mon + 1, 2);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_mday, 2);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_hour, 2);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_min, 2);
-  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.tm_sec, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_year + 1900, 4);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_mon + 1, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_mday, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_hour, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_min, 2);
+  n += pli_fmt_pad(tmp + n, sizeof tmp - (size_t)n, tmv.t.tm_sec, 2);
   long long i = 0;
   for (; i < cap && i < n; ++i) buf[i] = tmp[i];
   for (; i < cap; ++i) buf[i] = ' ';
