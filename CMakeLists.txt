@@ -1358,6 +1358,7 @@ foreach(_arch_triple IN ITEMS "arm64;arm64-apple-macosx15.0")
   set(_rdir "${PLI_DARWIN_RUNTIME_DIR}/${_arch}")
   if(EXISTS "${_rdir}/pli_rtplat.bc")
     string(REPLACE "-" "_" _suf "_${_triple}")
+    string(REPLACE "." "_" _suf "${_suf}")
     add_custom_command(
       OUTPUT ${CMAKE_BINARY_DIR}/embedded_rtplat${_suf}.inc
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/gen_embed.py
