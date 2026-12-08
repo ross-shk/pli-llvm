@@ -482,6 +482,7 @@ inline Type& Type::operator=(const Type& o) {
   starLen = o.starLen;
   controlled = o.controlled;
   unaligned = o.unaligned;
+  align = o.align; // ALIGNED(n) explicit alignment override (z/OS 6.2)
   imaginary = o.imaginary; // IMAGINARY flag (ADR-364)
   isUnion = o.isUnion;     // Union overlay layout (ADR-202)
   picture = o.picture;

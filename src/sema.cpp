@@ -2053,6 +2053,14 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
         st.unaligned = unaligned;
         st.isUnion = it.unionAttr; // UNION overlay (ADR-202): members share offset 0
         st.dims = it.ty.dims;      // an array of structures: keep the level item's dimension
+        // ALIGNED(n) on a member propagates as the containing struct's natural
+        // alignment, so an automatic/global of this struct type is aligned.
+        int maxAlign = 0;
+        for (const auto& m : st.members)
+          if (m->ty.align > maxAlign)
+            maxAlign = m->ty.align;
+        if (maxAlign > 0)
+          st.align = maxAlign;
         // debug
         // (no-op)
         return st;
@@ -2065,6 +2073,8 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
         DeclItem& item = *items[idx];
         std::vector<DeclItem::DynMemberInfo> dynMs;
         item.ty = buildType(idx, {}, dynMs, false);
+        if (item.aligned && item.alignN > 0 && item.ty.isStruct() && item.ty.align < item.alignN)
+          item.ty.align = item.alignN;
         if (!item.typeRef.empty()) {
           // TYPE <alias> (extension, ADR-114): the element type comes from
           // the alias, dimensions (if any) from this declaration.

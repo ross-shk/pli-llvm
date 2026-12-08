@@ -201,14 +201,19 @@ static const Type& structPathType(const Type& root, const std::vector<unsigned>&
 // every enclosing structure along the path, including the leaf itself.
 static bool packedMemberPath(const Type& root, const std::vector<unsigned>& path) {
   const Type* cur = &root;
+  bool alignedOverride = (cur->align > 0);
   for (unsigned f : path) {
-    if (cur->unaligned)
+    if (cur->unaligned && !alignedOverride)
       return true;
     if (f >= cur->members.size())
       return false;
+    if (cur->members[f]->ty.align > 0)
+      alignedOverride = true;
     cur = &cur->members[f]->ty;
+    if (cur->align > 0)
+      alignedOverride = true;
   }
-  return cur->unaligned;
+  return cur->unaligned && !alignedOverride;
 }
 
 // True when the leaf at `path` inside `root` is a UNION member (ADR-365): all
@@ -284,13 +289,28 @@ llvm::Type* IRGen::llvmTy(const Type& t) {
     // extent, rule 13) array member is a bare runtime-sized buffer, so its
     // field is a pointer to the element type (allocated and stored at entry).
     std::vector<llvm::Type*> mts;
-    for (const auto& m : t.members)
-      if (m->ty.isArray() && m->ty.isDynamic())
-        mts.push_back(llvm::PointerType::get(ctx_, 0));
-      else
-        mts.push_back(llvmTy(m->ty));
+    const llvm::DataLayout& dl = mod_.getDataLayout();
+    size_t off = 0;
+    for (const auto& m : t.members) {
+      llvm::Type* ft = (m->ty.isArray() && m->ty.isDynamic())
+                           ? llvm::PointerType::get(ctx_, 0)
+                           : llvmTy(m->ty);
+      unsigned naturalAl = (unsigned)dl.getABITypeAlign(ft).value();
+      if (naturalAl == 0)
+        naturalAl = 1;
+      unsigned al = m->ty.align > 0 ? (unsigned)m->ty.align : naturalAl;
+      size_t sz = dl.getTypeStoreSize(ft);
+      size_t aligned = (off + (size_t)al - 1) / (size_t)al * (size_t)al;
+      // Only explicit ALIGNED(n) overrides need an explicit padding field;
+      // natural alignment is handled implicitly by LLVM's struct layout.
+      if (m->ty.align > 0 && aligned > off)
+        mts.push_back(llvm::ArrayType::get(b_.getInt8Ty(), aligned - off));
+      mts.push_back(ft);
+      off = aligned + sz;
+    }
     // UNALIGNED structures are packed: no inter-member padding, matching a C
-    // `__attribute__((packed))` record (ADR-169).
+    // `__attribute__((packed))` record (ADR-169). Explicit ALIGNED(n) members
+    // still get padding above, so they keep their requested alignment.
     return llvm::StructType::get(ctx_, mts, t.unaligned);
   }
   case TK::Pointer:
@@ -12855,7 +12875,7 @@ void IRGen::emitCall(HStmt* s) {
         const Type* curTy = &rty;
         for (size_t i = 0; i < relPath.size(); ++i) {
           unsigned f = relPath[i];
-          fieldPtr = b_.CreateStructGEP(llvmTy(*curTy), fieldPtr, f, "ret.gep");
+          fieldPtr = b_.CreateStructGEP(llvmTy(*curTy), fieldPtr, structFieldIndex(*curTy, f), "ret.gep");
           curTy = &curTy->members[f]->ty;
         }
         llvm::StoreInst* sp = b_.CreateStore(buf, fieldPtr);
@@ -13597,11 +13617,47 @@ llvm::Value* IRGen::arrayElementAddr(const Type& arr, llvm::Value* base,
 // GEP to a struct member at field index `f` in struct type `cur`. For a UNION
 // (ADR-202), all members share offset 0 — returns `addr` unchanged. For regular
 // structs, emits CreateStructGEP to the sequential field offset.
+unsigned IRGen::structFieldIndex(const Type& cur, unsigned f) {
+  if (cur.isUnion)
+    return 0;
+  const llvm::DataLayout& DL = mod_.getDataLayout();
+  unsigned idx = 0;
+  size_t off = 0;
+  for (unsigned i = 0; i < f; ++i) {
+    const Type& mt = cur.members[i]->ty;
+    llvm::Type* ft = mt.isArray() && mt.isDynamic()
+                         ? b_.getPtrTy()
+                         : llvmTy(mt);
+    unsigned naturalAl = (unsigned)DL.getABITypeAlign(ft).value();
+    if (naturalAl == 0)
+      naturalAl = 1;
+    unsigned al = mt.align > 0 ? (unsigned)mt.align : naturalAl;
+    size_t sz = DL.getTypeStoreSize(ft);
+    size_t aligned = (off + (size_t)al - 1) / (size_t)al * (size_t)al;
+    if (mt.align > 0 && aligned > off)
+      ++idx; // padding field inserted before this member
+    ++idx;   // the member itself
+    off = aligned + sz;
+  }
+  // padding before the requested member
+  const Type& mt = cur.members[f]->ty;
+  llvm::Type* ft = mt.isArray() && mt.isDynamic() ? b_.getPtrTy() : llvmTy(mt);
+  unsigned naturalAl = (unsigned)DL.getABITypeAlign(ft).value();
+  if (naturalAl == 0)
+    naturalAl = 1;
+  unsigned al = mt.align > 0 ? (unsigned)mt.align : naturalAl;
+  size_t aligned = (off + (size_t)al - 1) / (size_t)al * (size_t)al;
+  if (mt.align > 0 && aligned > off)
+    ++idx;
+  return idx;
+}
+
 llvm::Value* IRGen::structMemberGEP(const Type& cur, llvm::Value* addr, unsigned f,
                                     const char* name) {
   if (cur.isUnion)
     return addr; // union member: offset 0 (ADR-202)
-  return b_.CreateStructGEP(llvmTy(cur), addr, f, name);
+  unsigned li = structFieldIndex(cur, f);
+  return b_.CreateStructGEP(llvmTy(cur), addr, li, name);
 }
 
 // Address of a qualified member S.A.B (rule 124): descend the recorded field
@@ -13949,6 +14005,8 @@ void IRGen::storeScalarTo(llvm::Value* addr, const Type& ty, const Val& v, bool 
     llvm::StoreInst* si = b_.CreateStore(v.cpxVal(), addr);
     if (packed)
       si->setAlignment(llvm::Align(1));
+    else if (ty.align > 0)
+      si->setAlignment(llvm::Align(ty.align));
     annotateAlias(si, aliasSym);
     return;
   }
@@ -13962,6 +14020,8 @@ void IRGen::storeScalarTo(llvm::Value* addr, const Type& ty, const Val& v, bool 
   llvm::StoreInst* si = b_.CreateStore(val, addr);
   if (packed)
     si->setAlignment(llvm::Align(1));
+  else if (ty.align > 0)
+    si->setAlignment(llvm::Align(ty.align));
   annotateAlias(si, aliasSym);
 }
 
@@ -13991,6 +14051,8 @@ void IRGen::storeCharTo(llvm::Value* addr, const Type& dt, const Val& v, SourceL
     llvm::StoreInst* si = b_.CreateStore(b_.CreateTrunc(ln, b_.getInt32Ty(), "l32"), lp);
     if (packed)
       si->setAlignment(llvm::Align(1));
+    else if (dt.align > 0)
+      si->setAlignment(llvm::Align(dt.align));
   } else if (dt.isArray()) {
     // A whole fixed array copy moves every element's bytes; identical shapes
     // were checked in sema, and any residual length difference blank-pads or
@@ -15914,7 +15976,7 @@ Val IRGen::emitExpr(HExpr* e) {
           const Type* curTy = &rty;
           for (size_t i = 0; i < relPath.size(); ++i) {
             unsigned f = relPath[i];
-            fieldPtr = b_.CreateStructGEP(llvmTy(*curTy), fieldPtr, f, "ret.gep");
+            fieldPtr = b_.CreateStructGEP(llvmTy(*curTy), fieldPtr, structFieldIndex(*curTy, f), "ret.gep");
             curTy = &curTy->members[f]->ty;
           }
           llvm::StoreInst* sp = b_.CreateStore(buf, fieldPtr);

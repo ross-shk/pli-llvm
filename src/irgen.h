@@ -582,6 +582,9 @@ private:
   // (ADR-202), all members share offset 0 — returns `addr` unchanged. For regular
   // structs, emits CreateStructGEP to the sequential field offset.
   llvm::Value* structMemberGEP(const Type& cur, llvm::Value* addr, unsigned f, const char* name);
+  // Map a logical member index `f` of struct type `cur` to its LLVM field
+  // index, accounting for padding inserted before ALIGNED(n) members.
+  unsigned structFieldIndex(const Type& cur, unsigned f);
   // Address of a member of one structure element of an array of structures
   // (rule 124): like memberAddr, but GEPs from a caller-supplied element address
   // through the recorded field indices against the element structure type.
