@@ -147,7 +147,7 @@ static void parseDecConstant(const std::string& text, Expr& e) {
 static bool isScalarTypeWord(const std::string& w) {
   return w == "FIXED" || w == "FLOAT" || w == "BINARY" || w == "BIN" || w == "DECIMAL" || w == "DEC" ||
          w == "CHARACTER" || w == "CHAR" || w == "BIT" || w == "VARYING" || w == "VAR" ||
-          w == "VARYINGZ" || w == "VARZ" || w == "VARYING4" || w == "VAR4" || w == "ALIGNED" || w == "UNALIGNED" ||
+         w == "VARYINGZ" || w == "VARZ" || w == "VARYING4" || w == "VAR4" || w == "ALIGNED" || w == "UNALIGNED" ||
          w == "POINTER" || w == "PTR" || w == "AREA" || w == "OFFSET";
 }
 
@@ -1891,8 +1891,8 @@ StmtP Parser::parseDeclare() {
             mi.fileAttr = m.fileAttr;
             mi.nonprint = m.nonprint;
             mi.external = m.external;
-             mi.extName = m.extName;
-             mi.extCase = m.extCase;
+            mi.extName = m.extName;
+            mi.extCase = m.extCase;
             mi.offset = m.offset;
             mi.offsetRef = m.offsetRef;
             mi.area = m.area;
@@ -2059,8 +2059,8 @@ StmtP Parser::parseDeclare() {
             mi.fileAttr = m.fileAttr;
             mi.nonprint = m.nonprint;
             mi.external = m.external;
-             mi.extName = m.extName;
-             mi.extCase = m.extCase;
+            mi.extName = m.extName;
+            mi.extCase = m.extCase;
             mi.offset = m.offset;
             mi.offsetRef = m.offsetRef;
             mi.area = m.area;
@@ -2124,19 +2124,13 @@ StmtP Parser::parseDeclare() {
         item.nonprint = base.nonprint;
         // Per-name flags
         item.external = base.external;
-           item.extName = base.extName;
-           item.extCase = base.extCase;
-           item.cmpat = base.cmpat;
-           item.amode31 = base.amode31;
-           item.amode64 = base.amode64;
-           item.rent = base.rent;
-           item.suppressNolaxentry = base.suppressNolaxentry;
-           item.extCase = base.extCase;
-           item.cmpat = base.cmpat;
-           item.amode31 = base.amode31;
-           item.amode64 = base.amode64;
-           item.rent = base.rent;
-           item.suppressNolaxentry = base.suppressNolaxentry;
+        item.extName = base.extName;
+        item.extCase = base.extCase;
+        item.cmpat = base.cmpat;
+        item.amode31 = base.amode31;
+        item.amode64 = base.amode64;
+        item.rent = base.rent;
+        item.suppressNolaxentry = base.suppressNolaxentry;
         item.offsetRef = base.offsetRef;
         // area and areaSize are per-allocation
         item.area = base.area;
@@ -2320,15 +2314,15 @@ bool Parser::parseScalarAttr(AttrBag& bag, const char* rule) {
     }
     return true;
   }
-   if (w == "VARYING4" || w == "VAR4") {
-     // VARYING4 (z/OS 6.2): 4-byte length prefix; this compiler stores VARYING
-     // with an i32 length, so it is an alias of VARYING here.
-     bag.varying = true;
-     bag.varying4 = true;
-     advance();
-     return true;
-   }
-   if (w == "VARYINGZ" || w == "VARZ") {
+  if (w == "VARYING4" || w == "VAR4") {
+    // VARYING4 (z/OS 6.2): 4-byte length prefix; this compiler stores VARYING
+    // with an i32 length, so it is an alias of VARYING here.
+    bag.varying = true;
+    bag.varying4 = true;
+    advance();
+    return true;
+  }
+  if (w == "VARYINGZ" || w == "VARZ") {
     // VARYINGZ (IBM Enterprise PL/I extension, ADR-168): a NUL-terminated
     // varying CHARACTER string. Reuse VARYING storage/operations and mark the
     // extra flag; the by-value C ABI boundary NUL-terminates. `VARZ` is the
@@ -2636,27 +2630,27 @@ void Parser::parseDeclTail(DeclItem& item) {
         item.entryVariable = true;
         continue;
       }
-       if (w == "ALIGNED") {
-         // ALIGNED (rule (15)) is the default LLVM struct layout; an explicit
-         // ALIGNED re-aligns a member inside an UNALIGNED structure (ADR-169).
-         // ALIGNED(n) (z/OS 6.2) overrides the alignment of the item.
-         bag.aligned = true;
-         advance();
-         if (at(Tok::LParen)) {
-           advance();
-            if (at(Tok::Number)) {
-              int v = (int)std::stoll(cur().text);
-              if (v <= 0 || (v & (v - 1)) != 0)
-                d_.error(cur().loc, "ALIGNED alignment must be a power of two", "(15)");
-              bag.alignedN = v;
-              advance();
-           } else {
-             d_.error(cur().loc, "expected an alignment value in ALIGNED(...)", "(15)");
-           }
-           expect(Tok::RParen, "(15)");
-         }
-         continue;
-       }
+      if (w == "ALIGNED") {
+        // ALIGNED (rule (15)) is the default LLVM struct layout; an explicit
+        // ALIGNED re-aligns a member inside an UNALIGNED structure (ADR-169).
+        // ALIGNED(n) (z/OS 6.2) overrides the alignment of the item.
+        bag.aligned = true;
+        advance();
+        if (at(Tok::LParen)) {
+          advance();
+          if (at(Tok::Number)) {
+            int v = (int)std::stoll(cur().text);
+            if (v <= 0 || (v & (v - 1)) != 0)
+              d_.error(cur().loc, "ALIGNED alignment must be a power of two", "(15)");
+            bag.alignedN = v;
+            advance();
+          } else {
+            d_.error(cur().loc, "expected an alignment value in ALIGNED(...)", "(15)");
+          }
+          expect(Tok::RParen, "(15)");
+        }
+        continue;
+      }
       if (w == "UNALIGNED") {
         // UNALIGNED (IBM Enterprise PL/I extension, ADR-169): pack a structure's
         // members with no inter-member padding to match a C packed struct.
@@ -2692,23 +2686,23 @@ void Parser::parseDeclTail(DeclItem& item) {
           if (at(Tok::RParen))
             advance();
         }
-         continue;
-       }
-       if (w == "EXTCASE") {
-         item.extCase = 0;
-         advance();
-         if (at(Tok::LParen)) {
-           advance();
-           if (atWord("LOWER")) { item.extCase = 1; advance(); }
-           else if (atWord("ASIS")) { item.extCase = 2; advance(); }
-           else if (atWord("UPPER")) { item.extCase = 3; advance(); }
-           else { d_.warn(cur().loc, "ignoring unsupported EXTCASE value", "(34)"); advance(); }
-           if (at(Tok::RParen)) advance();
-         }
-         continue;
-       }
-        if (w == "OPTIONS") {
-         // ENTRY OPTIONS (rule (34)): LINKAGE(SYSTEM) and BYVALUE both select
+        continue;
+      }
+      if (w == "EXTCASE") {
+        item.extCase = 0;
+        advance();
+        if (at(Tok::LParen)) {
+          advance();
+          if (atWord("LOWER")) { item.extCase = 1; advance(); }
+          else if (atWord("ASIS")) { item.extCase = 2; advance(); }
+          else if (atWord("UPPER")) { item.extCase = 3; advance(); }
+          else { d_.warn(cur().loc, "ignoring unsupported EXTCASE value", "(34)"); advance(); }
+          if (at(Tok::RParen)) advance();
+        }
+        continue;
+      }
+      if (w == "OPTIONS") {
+        // ENTRY OPTIONS (rule (34)): LINKAGE(SYSTEM) and BYVALUE both select
         // C-ABI by-value scalar marshalling, validated against ENTRY in sema
         // (order-independent with the ENTRY keyword itself).
         advance();
@@ -2717,50 +2711,50 @@ void Parser::parseDeclTail(DeclItem& item) {
             if (atWord("BYVALUE")) {
               item.entryByValue = true;
               advance();
-             } else if (atWord("LINKAGE")) {
-               advance();
-               if (expect(Tok::LParen, "(34)")) {
-                 if (!atWord("SYSTEM"))
-                   d_.error(cur().loc, "LINKAGE other than SYSTEM is not implemented in this stage",
-                            "(34)");
-                 else {
-                   advance();
-                   item.entryByValue = true;
-                 }
-                 expect(Tok::RParen, "(34)");
-               }
-              } else if (atWord("EXTCASE")) {
-                advance();
-                if (expect(Tok::LParen, "(34)")) {
-                  if (atWord("LOWER")) { item.extCase = 1; advance(); }
-                  else if (atWord("ASIS")) { item.extCase = 2; advance(); }
-                  else if (atWord("UPPER")) { item.extCase = 3; advance(); }
-                  else {
-                    d_.warn(cur().loc, "ignoring unsupported EXTCASE value", "(34)");
-                    advance();
-                  }
-                  expect(Tok::RParen, "(34)");
+            } else if (atWord("LINKAGE")) {
+              advance();
+              if (expect(Tok::LParen, "(34)")) {
+                if (!atWord("SYSTEM"))
+                  d_.error(cur().loc, "LINKAGE other than SYSTEM is not implemented in this stage",
+                           "(34)");
+                else {
+                  advance();
+                  item.entryByValue = true;
                 }
-              } else if (atWord("CMPAT")) {
-                advance();
-                if (expect(Tok::LParen, "(34)")) {
-                  if (atWord("V1")) { item.cmpat = 1; advance(); }
-                  else if (atWord("V2")) { item.cmpat = 2; advance(); }
-                  else if (atWord("V3")) { item.cmpat = 3; advance(); }
-                  else { d_.warn(cur().loc, "ignoring unsupported CMPAT value", "(34)"); advance(); }
-                  expect(Tok::RParen, "(34)");
+                expect(Tok::RParen, "(34)");
+              }
+            } else if (atWord("EXTCASE")) {
+              advance();
+              if (expect(Tok::LParen, "(34)")) {
+                if (atWord("LOWER")) { item.extCase = 1; advance(); }
+                else if (atWord("ASIS")) { item.extCase = 2; advance(); }
+                else if (atWord("UPPER")) { item.extCase = 3; advance(); }
+                else {
+                  d_.warn(cur().loc, "ignoring unsupported EXTCASE value", "(34)");
+                  advance();
                 }
-              } else if (atWord("AMODE31")) { item.amode31 = true; advance(); }
-              else if (atWord("AMODE64")) { item.amode64 = true; advance(); }
-              else if (atWord("RENT")) { item.rent = true; advance(); }
-              else if (atWord("SUPPRESS")) {
-                advance();
-                if (expect(Tok::LParen, "(34)")) {
-                  if (atWord("NOLAXENTRY")) { item.suppressNolaxentry = true; advance(); }
-                  else { d_.warn(cur().loc, "ignoring unsupported SUPPRESS value", "(34)"); advance(); }
-                  expect(Tok::RParen, "(34)");
-                }
-              } else {
+                expect(Tok::RParen, "(34)");
+              }
+            } else if (atWord("CMPAT")) {
+              advance();
+              if (expect(Tok::LParen, "(34)")) {
+                if (atWord("V1")) { item.cmpat = 1; advance(); }
+                else if (atWord("V2")) { item.cmpat = 2; advance(); }
+                else if (atWord("V3")) { item.cmpat = 3; advance(); }
+                else { d_.warn(cur().loc, "ignoring unsupported CMPAT value", "(34)"); advance(); }
+                expect(Tok::RParen, "(34)");
+              }
+            } else if (atWord("AMODE31")) { item.amode31 = true; advance(); }
+            else if (atWord("AMODE64")) { item.amode64 = true; advance(); }
+            else if (atWord("RENT")) { item.rent = true; advance(); }
+            else if (atWord("SUPPRESS")) {
+              advance();
+              if (expect(Tok::LParen, "(34)")) {
+                if (atWord("NOLAXENTRY")) { item.suppressNolaxentry = true; advance(); }
+                else { d_.warn(cur().loc, "ignoring unsupported SUPPRESS value", "(34)"); advance(); }
+                expect(Tok::RParen, "(34)");
+              }
+            } else {
               std::string opt = cur().kind == Tok::Word ? cur().text : tokName(cur().kind);
               d_.warn(cur().loc, "ignoring unsupported entry option '" + opt + "'", "(34)");
               advance();
@@ -3559,7 +3553,7 @@ bool Parser::tryParseDimension(std::vector<Dim>& out, std::vector<ExprP>& dynBou
   auto isAttrWord = [&](const std::string& w) {
     return w == "FIXED" || w == "FLOAT" || w == "BINARY" || w == "BIN" || w == "BIN" || w == "DECIMAL" || w == "DEC" ||
            w == "DEC" || w == "CHARACTER" || w == "CHAR" || w == "CHAR" || w == "BIT" || w == "VARYING" || w == "VAR" ||
-            w == "VARYINGZ" || w == "VAR" || w == "VARZ" || w == "VARYING4" || w == "VAR4" || w == "STATIC" || w == "AUTOMATIC" || w == "AUTO" ||
+           w == "VARYINGZ" || w == "VAR" || w == "VARZ" || w == "VARYING4" || w == "VAR4" || w == "STATIC" || w == "AUTOMATIC" || w == "AUTO" ||
            w == "AUTO" || w == "ALIGNED" || w == "UNALIGNED" || w == "INTERNAL" || w == "INT" || w == "INITIAL" || w == "INIT" ||
            w == "INIT" || w == "VALUE" || w == "TYPE" || w == "EXTERNAL" || w == "EXT" || w == "EXT" ||
            w == "OPTIONAL" || w == "POINTER" || w == "PTR" || w == "PTR" || w == "BASED" || w == "CONTROLLED" || w == "CTL" ||
@@ -3829,8 +3823,8 @@ bool Parser::parseDescriptorType(Type& out) {
   if (bag.character) {
     if (hasStar) {
       out = Type::chr(bag.slen > 0 ? bag.slen : 1, bag.varying);
-       out.varyingz = bag.varyingz;
-       out.varying4 = bag.varying4;
+      out.varyingz = bag.varyingz;
+      out.varying4 = bag.varying4;
       if (bag.starLen)
         out.starLen = true;
       out.controlled = bag.controlled;

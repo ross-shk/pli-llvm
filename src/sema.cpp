@@ -2065,8 +2065,6 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
             maxAlign = m->ty.align;
         if (maxAlign > 0)
           st.align = maxAlign;
-        // debug
-        // (no-op)
         return st;
       };
       // Declare each top-level item (no parent) as a variable; members are

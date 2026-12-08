@@ -158,7 +158,7 @@ private:
     bool fixed = false, floating = false, binary = false, decimal = false;
     bool character = false, bit = false, varying = false;
     bool varyingz = false;
-  bool varying4 = false; // VARYING4 (z/OS 6.2); storage alias of VARYING in this compiler
+    bool varying4 = false; // VARYING4 (z/OS 6.2); storage alias of VARYING in this compiler
     bool pointer = false;
     bool picture = false;    // PICTURE('...') (rules (19),(146)-(148), ADR-290)
     bool complex = false;    // COMPLEX (QR2.2/CM5): a real+imaginary pair

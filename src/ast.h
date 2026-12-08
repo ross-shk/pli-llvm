@@ -157,12 +157,12 @@ struct DeclItem {
   bool sawStatic = false;              // STATIC keyword: a no-op except for an AREA (rule (20))
   bool offset = false;                 // OFFSET attribute (rule (22)); offsetRef = OFFSET(area)
   std::string offsetRef;  // OFFSET( <area-name> ) association (rule (22)); empty = none
-   bool aligned = false;   // ALIGNED (rule (15)): natural layout (the default)
-   bool unaligned = false; // UNALIGNED packed layout (ADR-169)
-   int alignN = 0;         // ALIGNED(n) explicit alignment override (z/OS 6.2)
-    bool jsonNull = false;  // JSONNULL metadata (z/OS 6.2)
-    bool initAcross = false; // INITACROSS rows (z/OS 6.2); see initAcrossRows
-    std::vector<InitItem> initAcrossRows; // each top-level item is a Group = one array element
+  bool aligned = false;   // ALIGNED (rule (15)): natural layout (the default)
+  bool unaligned = false; // UNALIGNED packed layout (ADR-169)
+  int alignN = 0;         // ALIGNED(n) explicit alignment override (z/OS 6.2)
+  bool jsonNull = false;  // JSONNULL metadata (z/OS 6.2)
+  bool initAcross = false; // INITACROSS rows (z/OS 6.2); see initAcrossRows
+  std::vector<InitItem> initAcrossRows; // each top-level item is a Group = one array element
   bool optional = false;  // OPTIONAL parameter (extension); valid only on parameters
   // A dynamic (runtime-extent) array that is a structure member (rule 13): its
   // field path (the indices memberAddr walks) and its bound expressions. The
