@@ -19,8 +19,10 @@ on:
           - all
           - linux-x86_64
           - linux-aarch64
+          - linux-riscv64
           - darwin-arm64
           - windows-x86_64
+          - windows-arm64
 
 permissions:
   contents: write
@@ -45,8 +47,10 @@ jobs:
           all='{"include":[
             {"os":"ubuntu-latest","plat":"linux-x86_64"},
             {"os":"ubuntu-24.04-arm","plat":"linux-aarch64"},
+            {"os":"ubuntu-latest","plat":"linux-riscv64"},
             {"os":"macos-latest","plat":"darwin-arm64"},
-            {"os":"windows-latest","plat":"windows-x86_64"}
+            {"os":"windows-latest","plat":"windows-x86_64"},
+            {"os":"windows-11-arm","plat":"windows-arm64"}
           ]}'
           if [ "$PLATFORM" = "all" ]; then
             value=$all
@@ -111,6 +115,15 @@ jobs:
               "Expand-Archive -Force '$(cygpath -w "$ZDIR/zstd.zip")' '$(cygpath -w "$ZDIR")'"
             echo "$(cygpath -w "$ZDIR/zstd-v$ZSTD_VER-win64")" >> "$GITHUB_PATH"
           fi
+
+      - name: Install cross toolchain (Linux RISC-V64)
+        if: matrix.plat == 'linux-riscv64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libc6-dev-riscv64-cross
+          echo "CC=clang --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
+          echo "CXX=clang++ --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
+          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu" >> "$GITHUB_ENV"
 
       - name: Resolve stash name
         run: |

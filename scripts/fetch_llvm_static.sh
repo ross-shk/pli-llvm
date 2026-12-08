@@ -31,6 +31,7 @@ PINS=$SELF_DIR/llvm_static.pins
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) PLAT=linux-x86_64 ;;
   Linux-aarch64|Linux-arm64) PLAT=linux-aarch64 ;;
+  Linux-riscv64) PLAT=linux-riscv64 ;;
   Darwin-arm64|Darwin-aarch64) PLAT=darwin-arm64 ;;
   Darwin-x86_64) PLAT=darwin-x86_64 ;;
   MINGW*|MSYS*|CYGWIN*|Windows_NT*)
