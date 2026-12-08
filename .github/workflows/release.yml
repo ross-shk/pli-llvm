@@ -104,10 +104,8 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          # Pin the MSVC toolset to match local dev machines (MSVC 14.39 =
-          # VS 2022 17.9.x). MSVC STL is not ABI-stable across patch versions,
-          # so CI must match local or the hermetic stash crashes at pre-main.
-          vsVersion: 17.9
+          vsVersion: 2022
+          arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
 
       - name: Report MSVC version (Windows)
         if: runner.os == 'Windows'
@@ -173,7 +171,7 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DPLI_ZSTD_ROOT="$HOME/pli-deps" -DPLI_ZLIB_ROOT="$ZLIB_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           else
-            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           fi
 
       - name: Build
