@@ -1080,7 +1080,8 @@ void IRGen::applyPublishedEffect(llvm::Function* f, const Symbol* sym) {
   const pli::PublishedEffect& pub = it->second;
   if (pub.digest != declarationDigest(*sym))
     return; // published for a different signature: claim nothing
-  applyMemoryEffect(f, pub.effects.effect);
+  bool sret = sym->entryIsFunction && (sym->entryRetTy.isStruct() || sym->entryRetTy.isChar());
+  applyMemoryEffect(f, sret ? resultBufferEffect(pub.effects.effect) : pub.effects.effect);
   if (pub.effects.nounwind)
     f->setDoesNotThrow();
   if (pub.effects.willReturn)
@@ -6078,7 +6079,7 @@ void IRGen::declareProc(HProc* p) {
     auto linkage =
         p->isExternal ? llvm::Function::ExternalLinkage : llvm::Function::InternalLinkage;
     llvm::Function* fn = llvm::Function::Create(ft, linkage, p->irName.substr(1), &mod_);
-    applyMemoryEffect(fn, effectOf(p));
+    applyMemoryEffect(fn, sret ? resultBufferEffect(effectOf(p)) : effectOf(p));
     applyControlAttrs(fn, p);
     for (const auto& en : p->entryNames)
       aliasFor(en, fn);
