@@ -107,7 +107,12 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $installPath) { throw "Visual Studio 2022 not found" }
-          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
+          # Force a consistent x64 MSVC environment. clang-cl defaults to x64
+          # test executables; linking them against ARM64 libs (or vice versa)
+          # makes lld-link reject "machine type arm64 conflicts with x64".
+          # Target architecture for cross-compiles is set by CMake flags, not by
+          # the vsvars architecture.
+          $arch = 'x64'
           $vcvars = Join-Path $installPath "VC\Auxiliary\Build\vcvarsall.bat"
           Write-Host "Using VS: $installPath"
           Write-Host "Arch: $arch"
