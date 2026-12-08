@@ -27,16 +27,26 @@ import sys
 # include transitively). Everything reachable is under runtime/ already.
 _SRC_EXTS = (".c", ".h")
 
+# Other-OS/arch backends that the Darwin platform blob never compiles. Editing
+# them must not mark the checked-in Darwin blob stale; the shared runtime and
+# the POSIX/aarch64 inputs stay in the hash.
+_NON_DARWIN_PREFIXES = (
+    "platform/windows/",
+    "platform/unsupported/",
+    "platform/posix/x86_64/",
+    "platform/posix/riscv64/",
+    "platform/posix/vendored/",
+)
+
 
 def main(runtime_dir: str) -> None:
     if not os.path.isdir(runtime_dir):
         print(f"error: not a directory: {runtime_dir}", file=sys.stderr)
         sys.exit(1)
     # Deterministic across hosts: walk in sorted order, hash canonical paths
-    # and bytes. Ignore nothing — every source/header under runtime/ affects
-    # the built blobs.
+    # and bytes. Exclude backends that do not feed the Darwin blob.
     h = hashlib.sha256()
-    h.update(b"pli-runtime-source-tree-v2\n")
+    h.update(b"pli-runtime-source-tree-v3-darwin-inputs\n")
     for root, _dirs, files in sorted(os.walk(runtime_dir)):
         for name in sorted(files):
             if not name.endswith(_SRC_EXTS):
@@ -44,6 +54,8 @@ def main(runtime_dir: str) -> None:
             path = os.path.join(root, name)
             # Canonical slash-separated path relative to the runtime dir.
             rel = os.path.relpath(path, runtime_dir).replace("\\", "/")
+            if rel.startswith(_NON_DARWIN_PREFIXES):
+                continue
             with open(path, "rb") as f:
                 data = f.read()
             h.update(b"file ")
