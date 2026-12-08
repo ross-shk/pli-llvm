@@ -143,13 +143,16 @@ The pinned static toolchain is the only supported build path — no distro LLVM,
 
 ### Linux / macOS
 
+Single command (recommended):
+
 ```sh
-sh scripts/fetch_llvm_static.sh --prefix ~/pli-deps   # once per machine
-cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX=~/pli-deps
-cmake --build build/cmake -j
+./build.sh          # configure + build
+./build.sh run      # build and show version
+./build.sh clean    # remove build dir
+./build.sh test     # build and run tests
 ```
 
-The pinned static toolchain is fetched once and verified by sha256; no distro LLVM install is needed.
+`build.sh` fetches the pinned static LLVM into `~/pli-deps` (via `scripts/fetch_llvm_static.sh`), configures Ninja + clang, and builds `build/cmake/pli` — self-contained, no distro LLVM or external DLLs.
 
 ### Windows
 
