@@ -15045,3 +15045,12 @@ structure parser and hierarchy builder; each level-1 name is registered as an
 alias to the built structure type, so `TYPE name` and member qualification
 reuse the existing structure path. File-scope and procedure-scope definitions
 are both supported.
+
+## ADR-406 — Non-negative FIXED scale factors (z/OS 6.2)
+
+**Context.** z/OS 6.2 requires all FIXED BIN and FIXED DEC scale factors to be
+non-negative. TR 25.084 rule (16)/(17) and Y33-6003-0 §4.5 permit signed
+scale factors, but z/OS 6.2 narrows this to `q >= 0`.
+
+**Decision.** Sema rejects a negative scale factor on a FIXED BIN/DEC
+declaration with rule (16). Scale greater than precision remains accepted.

@@ -1868,6 +1868,10 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
                           std::vector<DeclItem::DynMemberInfo>& dynMs,
                           bool inheritUnaligned) -> Type {
         const DeclItem& it = *items[idx];
+        // z/OS 6.2: FIXED BIN/DEC scale factors must be non-negative.
+        if (it.ty.isFixed() && it.ty.scale < 0) {
+          d_.error(it.loc, "a FIXED scale factor must be non-negative", "(16)");
+        }
         // PICTURE (rules (19),(146)-(148), ADR-290): the declared value is a
         // fixed CHARACTER string sized by the picture's output positions. The
         // runtime formatter handles numeric pictures; character pictures and
