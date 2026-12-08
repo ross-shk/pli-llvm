@@ -1328,20 +1328,23 @@ The runtime reads three environment variables, all optional:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PLI_TASK_MODEL` | `fiber` | `fiber` (the default) or `os` — the legacy model, one OS thread per task |
+| `PLI_TASK_MODEL` | `fiber` | `fiber` (the default) or `os` — the legacy model, one OS thread per task (**deprecated**, ADR-408) |
 | `PLI_TASK_WORKERS` | `min(cores, 8)` | how many OS threads run the tasks |
 | `PLI_TASK_STACK` | `8388608` | the task stack ceiling in bytes (the pages are committed on demand) |
 
-`PLI_TASK_MODEL=os` is the escape hatch: it restores the old behaviour
-(one OS thread per task) for A/B runs and for the platforms that have no
-fiber backend yet.
+`PLI_TASK_MODEL=os` is the deprecated escape hatch (ADR-408): it restores the
+old behaviour (one OS thread per task) for A/B runs. It still works on every
+platform, but new platforms are fiber-only and the runtime prints a deprecation
+warning when it is selected.
 
 **Not yet**
 
 - You must `wait` before the block exits, or the event's storage may vanish while the task still runs. External `CALL TASK` of entry procedures is supported; function-async tasks remain diagnosed.
-- The fiber backend exists for x86-64 and AArch64 and runs in CI on Linux, macOS
-  and Windows; the Windows backend (ADR-239) is the least-proven of the three.
-  The tasking matrix per backend is tracked in `docs/DEFERRED-WORK.md` (C1).
+- The fiber backend exists for x86-64, AArch64 and RISC-V64 and runs in CI on
+  Linux, macOS and Windows; Windows has a dedicated backend per architecture
+  (x86-64: ADR-239; ARM64: ADR-408, which also maintains the TEB stack limits
+  across a switch). The tasking matrix per backend is tracked in
+  `docs/DEFERRED-WORK.md` (C1).
 - Under the fiber model, a stream `get` from a file and a record `read` both
   park the task (and free its worker) until the read completes, using the same
   helper-thread mechanism as standard input (ADR-238, ADR-298, ADR-342).

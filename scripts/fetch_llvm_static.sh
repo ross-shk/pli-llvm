@@ -35,9 +35,12 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-arm64|Darwin-aarch64) PLAT=darwin-arm64 ;;
   Darwin-x86_64) PLAT=darwin-x86_64 ;;
   MINGW*|MSYS*|CYGWIN*|Windows_NT*)
-    case "$PROCESSOR_ARCHITECTURE" in
+    # Under x64 emulation on ARM64 Windows, PROCESSOR_ARCHITECTURE reads
+    # AMD64 while PROCESSOR_ARCHITEW6432 carries the native arch — prefer it,
+    # so an emulated bash still fetches the native ARM64 stash.
+    case "${PROCESSOR_ARCHITEW6432:-$PROCESSOR_ARCHITECTURE}" in
       AMD64|x86_64) PLAT=windows-x86_64 ;;
-      ARM64) PLAT=windows-arm64 ;;
+      ARM64|arm64) PLAT=windows-arm64 ;;
       *) echo "fetch_llvm_static.sh: unsupported Windows arch" >&2; exit 2 ;;
     esac ;;
   *) echo "fetch_llvm_static.sh: unsupported platform ($(uname -s)-$(uname -m))" >&2; exit 2 ;;

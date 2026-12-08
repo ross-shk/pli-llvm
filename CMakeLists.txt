@@ -221,8 +221,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
     set(RT_FIBER_ASM_C "runtime/platform/windows/x86_64/rt_fiber_asm.c")
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64|arm64")
-    set(RT_FIBER_ASM_C "runtime/platform/posix/aarch64/rt_fiber_asm.c")
+    set(RT_FIBER_ASM_C "runtime/platform/windows/aarch64/rt_fiber_asm.c")
   else()
+    message(WARNING "pli: no fiber backend for Windows/${CMAKE_SYSTEM_PROCESSOR}; tasking falls back to the OS-thread model")
     set(RT_FIBER_ASM_C "runtime/platform/unsupported/rt_fiber_asm.c")
   endif()
 else()
@@ -234,6 +235,7 @@ else()
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
     set(RT_FIBER_ASM_C "runtime/platform/posix/riscv64/rt_fiber_asm.c")
   else()
+    message(WARNING "pli: no fiber backend for ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}; tasking falls back to the OS-thread model")
     set(RT_FIBER_ASM_C "runtime/platform/unsupported/rt_fiber_asm.c")
   endif()
 endif()
@@ -435,6 +437,8 @@ if(NOT PLI_TARGET_TRIPLE)
     # link against the embedded musl sysroot (no glibc dependency).
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
       set(PLI_TARGET_TRIPLE "aarch64-unknown-linux-musl")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
+      set(PLI_TARGET_TRIPLE "riscv64-unknown-linux-musl")
     else()
       set(PLI_TARGET_TRIPLE "x86_64-unknown-linux-musl")
     endif()
@@ -624,6 +628,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(PLI_MUSL_ROOT "" CACHE PATH "musl sysroot prefix for static-musl Linux builds")
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     set(_musl_arch "aarch64")
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
+    set(_musl_arch "riscv64")
   else()
     set(_musl_arch "x86_64")
   endif()
@@ -841,20 +847,26 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang
   # must come after LLVM/lld libs on the link line.
   target_link_options(pli PRIVATE /DEFAULTLIB:libcmt.lib)
   # lld-link (COFF) doesn't read the LIB env var; pass the VC and Windows SDK
-  # lib dirs explicitly so libcpmt.lib and kernel32.lib etc. are found.
-  if(_pli_vc_toolset_dir AND EXISTS "${_pli_vc_toolset_dir}/lib/x64")
+  # lib dirs explicitly so libcpmt.lib and kernel32.lib etc. are found. The
+  # library subtree is per-architecture: arm64 on an ARM64 host, x64 else.
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64|arm64")
+    set(_pli_win_lib_arch "arm64")
+  else()
+    set(_pli_win_lib_arch "x64")
+  endif()
+  if(_pli_vc_toolset_dir AND EXISTS "${_pli_vc_toolset_dir}/lib/${_pli_win_lib_arch}")
     # Use the libs from the same toolset as the selected headers.
-    target_link_directories(pli PRIVATE "${_pli_vc_toolset_dir}/lib/x64")
-  elseif(DEFINED ENV{VCToolsInstallDir} AND EXISTS "$ENV{VCToolsInstallDir}/lib/x64")
-    target_link_directories(pli PRIVATE "$ENV{VCToolsInstallDir}/lib/x64")
+    target_link_directories(pli PRIVATE "${_pli_vc_toolset_dir}/lib/${_pli_win_lib_arch}")
+  elseif(DEFINED ENV{VCToolsInstallDir} AND EXISTS "$ENV{VCToolsInstallDir}/lib/${_pli_win_lib_arch}")
+    target_link_directories(pli PRIVATE "$ENV{VCToolsInstallDir}/lib/${_pli_win_lib_arch}")
   else()
     # Fallback: pick the newest installed toolset, not the first glob result.
     file(GLOB _vc_toolset_dirs
-      "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/*/lib/x64"
-      "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/*/lib/x64")
+      "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/*/lib/${_pli_win_lib_arch}"
+      "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/*/lib/${_pli_win_lib_arch}")
     set(_vc_best "")
     foreach(_vc_lib_dir ${_vc_toolset_dirs})
-      # .../<version>/lib/x64 -> <version>
+      # .../<version>/lib/<arch> -> <version>
       get_filename_component(_vc_ver "${_vc_lib_dir}" DIRECTORY)
       get_filename_component(_vc_ver "${_vc_ver}" DIRECTORY)
       get_filename_component(_vc_ver "${_vc_ver}" NAME)
@@ -920,8 +932,8 @@ endif()
     target_link_directories(pli PRIVATE "${PLI_LLVM_STATIC_PREFIX}/lib")
   endif()
   foreach(_sdk_lib
-      "C:/Program Files (x86)/Windows Kits/10/Lib/10.0.22000.0/um/x64"
-      "C:/Program Files (x86)/Windows Kits/10/Lib/10.0.22000.0/ucrt/x64"
+      "C:/Program Files (x86)/Windows Kits/10/Lib/10.0.22000.0/um/${_pli_win_lib_arch}"
+      "C:/Program Files (x86)/Windows Kits/10/Lib/10.0.22000.0/ucrt/${_pli_win_lib_arch}"
       "C:/Program Files (x86)/Windows Kits/NETFXSDK/4.8/lib/um/x64")
     if(EXISTS "${_sdk_lib}/kernel32.lib" OR EXISTS "${_sdk_lib}/ucrt.lib")
       target_link_directories(pli PRIVATE "${_sdk_lib}")
@@ -1121,7 +1133,7 @@ foreach(target ${PLI_TARGETS})
       if(target MATCHES "^x86_64")
         list(APPEND TARGET_PLAT_SRCS "runtime/platform/windows/x86_64/rt_fiber_asm.c")
       elseif(target MATCHES "^aarch64")
-        list(APPEND TARGET_PLAT_SRCS "runtime/platform/posix/aarch64/rt_fiber_asm.c")
+        list(APPEND TARGET_PLAT_SRCS "runtime/platform/windows/aarch64/rt_fiber_asm.c")
       else()
         list(APPEND TARGET_PLAT_SRCS "runtime/platform/unsupported/rt_fiber_asm.c")
       endif()

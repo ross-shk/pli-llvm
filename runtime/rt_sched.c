@@ -27,9 +27,11 @@
 static int rt_model_fiber = 0;
 
 /* The fiber backend exists on x86-64 (the SysV and the Win64 assembly in
- * runtime/platform/<arch>/rt_fiber_asm.c) and on AArch64 (the AAPCS64 variant). Elsewhere
- * the runtime keeps the legacy model. */
-#if defined(__x86_64__) || defined(__aarch64__)
+ * runtime/platform/<arch>/rt_fiber_asm.c), on AArch64 (the POSIX AAPCS64
+ * variant and the dedicated Windows one) and on RISC-V64. Elsewhere the
+ * runtime keeps the legacy model. */
+#if defined(__x86_64__) || defined(__aarch64__) || \
+    (defined(__riscv) && __riscv_xlen == 64)
 #define RT_HAVE_FIBER 1
 #else
 #define RT_HAVE_FIBER 0
@@ -132,12 +134,15 @@ static long long rt_parse_ll(const char *s) {
 
 void rt_sched_init(void) {
   /* The fiber model is the default (ADR-234). PLI_TASK_MODEL=os selects
-   * the legacy OS-thread model (ADR-016) for A/B runs and for the
-   * platforms that have no fiber backend yet. */
+   * the legacy OS-thread model (ADR-016), which is deprecated: it stays
+   * functional for A/B runs but new platforms are fiber-only. */
   const char *model = pli_plat_getenv("PLI_TASK_MODEL");
   int want_fiber = RT_HAVE_FIBER;
-  if (model && model[0] && (model[0] == 'o' || model[0] == 'O'))
+  if (model && model[0] && (model[0] == 'o' || model[0] == 'O')) {
     want_fiber = 0;
+    pli_plat_fprintf(pli_plat_stderr(),
+                     "warning: PLI_TASK_MODEL=os is deprecated; the fiber model is the supported default\n");
+  }
   rt_model_fiber = want_fiber ? 1 : 0;
 
   long long n = rt_parse_ll(pli_plat_getenv("PLI_TASK_STACK"));
@@ -626,9 +631,9 @@ static int rt_fiber_prepare(pli_fiber *f, void *(*fn)(void *), void *arg) {
  * so tagged pointers and a lock-free stack are all that is needed; a mutex
  * here serialised every fan-out and cost more than the CAS did.
  *
- * The fiber backend is 64-bit (x86-64, AArch64), where a user address fits
- * in 48 bits; the tag takes the rest. A fiber whose address does not fit is
- * simply not recycled. */
+ * The fiber backend is 64-bit (x86-64, AArch64, RISC-V64), where a user
+ * address fits in 48 bits; the tag takes the rest. A fiber whose address
+ * does not fit is simply not recycled. */
 #if RT_HAVE_FIBER && UINTPTR_MAX > 0xFFFFFFFFu
 #define RT_TAGGED_POOL 1
 #define RT_POOL_PTR_BITS 48
@@ -779,6 +784,11 @@ static void rt_worker_loop(rt_worker *w) {
   pli_fiber sched_ctx;
   sched_ctx.sp = NULL;
   sched_ctx.pc = NULL;
+  /* NULL stack description: on Windows the first switch away captures the
+   * OS thread's TEB stack limits into these fields (see the Windows fiber
+   * backend), so they must start NULL, not uninitialised. */
+  sched_ctx.stack_base = NULL;
+  sched_ctx.stack_size = 0;
   sched_ctx.state = PLI_FIB_RUNNING;
   w->sched_ctx = &sched_ctx;
 

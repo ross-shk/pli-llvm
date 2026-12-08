@@ -8,7 +8,10 @@
  *
  * The first two members are the assembly's contract: offset 0 is the
  * saved stack pointer and offset 8 the resume address. Nothing may be
- * inserted before them.
+ * inserted before them. The Windows backends additionally read
+ * stack_base/stack_size (offsets 16/24) in the switch: they maintain the
+ * TEB StackBase/StackLimit so __chkstk probes against the running
+ * fiber's stack (see the rt_fiber_asm.c files under runtime/platform/windows).
  */
 #ifndef PLI_RT_FIBER_H
 #define PLI_RT_FIBER_H
