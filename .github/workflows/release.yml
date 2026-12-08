@@ -102,10 +102,25 @@ jobs:
 
       - name: Set up MSVC env (Windows SDK only)
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          vsVersion: 2022
-          arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $installPath) { throw "Visual Studio 2022 not found" }
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
+          $vcvars = Join-Path $installPath "VC\Auxiliary\Build\vcvarsall.bat"
+          Write-Host "Using VS: $installPath"
+          Write-Host "Arch: $arch"
+          $envLines = cmd /c "`"$vcvars`" $arch && set"
+          foreach ($line in $envLines) {
+            if ($line -match '^(.*?)=(.*)$') {
+              $name = $matches[1]
+              $value = $matches[2]
+              if ($name -in @('VCToolsVersion','VCToolsInstallDir','VSINSTALLDIR','WindowsSdkDir','WindowsSDKVersion','LIB','INCLUDE','PATH')) {
+                "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              }
+            }
+          }
 
       - name: Report MSVC version (Windows)
         if: runner.os == 'Windows'
