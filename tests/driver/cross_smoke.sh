@@ -22,7 +22,10 @@ mkdir -p "$OUT" "$RUN"
 ok=1
 
 # Host arch and the QEMU user-mode binary for a cross arch (empty = native).
+# Only Linux can execute the ELF smoke binaries natively; on Windows/macOS the
+# same arch still needs QEMU (or is skipped).
 host_arch() {
+  [ "$(uname -s)" = "Linux" ] || { echo unknown; return; }
   case "$(uname -m)" in
     x86_64|AMD64) echo x86_64 ;;
     aarch64|arm64) echo aarch64 ;;
