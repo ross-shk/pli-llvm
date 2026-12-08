@@ -123,7 +123,13 @@ jobs:
           sudo apt-get install -y clang gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libc6-dev-riscv64-cross
           echo "CC=clang --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
           echo "CXX=clang++ --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
-          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu" >> "$GITHUB_ENV"
+          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu -DLLVM_NATIVE_TOOL_DIR=$HOME/pli-deps-native/bin -DLLVM_HOST_TRIPLE=riscv64-linux-gnu" >> "$GITHUB_ENV"
+
+      - name: Fetch native host tools (Linux RISC-V64 cross build)
+        if: matrix.plat == 'linux-riscv64'
+        run: |
+          mkdir -p "$HOME/pli-deps-native"
+          sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps-native"
 
       - name: Resolve stash name
         run: |
