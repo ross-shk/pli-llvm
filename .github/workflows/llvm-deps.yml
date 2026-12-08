@@ -86,11 +86,28 @@ jobs:
 
       - name: Set up MSVC env (Windows)
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        # Auto-detect VS version available on the GitHub Actions
-        # Windows runner. MSVC STL ABI is not stable across patch
-        # versions, so the local dev machine should match this CI
-        # runner to avoid stash crashes at pre-main.
+        shell: pwsh
+        run: |
+          # Match the stash arch to the target platform, not the runner host.
+          # windows-11-arm runners can still run an x64 toolset, but the
+          # windows-arm64 stash must link ARM64 libs, so force ARM64 there.
+          $platArch = if ('${{ matrix.plat }}' -eq 'windows-arm64') { 'arm64' } else { 'x64' }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -latest -products * -property installationPath
+          if (-not $installPath) { throw "Visual Studio 2022 not found for $platArch" }
+          $vcvars = Join-Path $installPath "VC\Auxiliary\Build\vcvarsall.bat"
+          Write-Host "Using VS: $installPath"
+          Write-Host "Arch: $platArch"
+          $envLines = cmd /c "`"$vcvars`" $platArch && set"
+          foreach ($line in $envLines) {
+            if ($line -match '^(.*?)=(.*)$') {
+              $name = $matches[1]
+              $value = $matches[2]
+              if ($name -in @('VCToolsVersion','VCToolsInstallDir','VSINSTALLDIR','WindowsSdkDir','WindowsSDKVersion','LIB','INCLUDE','PATH')) {
+                "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              }
+            }
+          }
 
       - name: Report MSVC version (Windows)
         if: runner.os == 'Windows'
@@ -130,6 +147,16 @@ jobs:
         run: |
           mkdir -p "$HOME/pli-deps-native"
           sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps-native"
+
+      - name: Add llvm-min-tblgen alias (Linux RISC-V64 cross build)
+        if: matrix.plat == 'linux-riscv64'
+        run: |
+          # The prebuilt x86_64 stash ships llvm-tblgen but not llvm-min-tblgen
+          # (LLVM_BUILD_UTILS=OFF). Cross-compiled target def generation still
+          # invokes llvm-min-tblgen, so alias it to the full tblgen binary.
+          if [ -x "$HOME/pli-deps-native/bin/llvm-tblgen" ] && [ ! -e "$HOME/pli-deps-native/bin/llvm-min-tblgen" ]; then
+            ln -s llvm-tblgen "$HOME/pli-deps-native/bin/llvm-min-tblgen"
+          fi
 
       - name: Resolve stash name
         run: |
