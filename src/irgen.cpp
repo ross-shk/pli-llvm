@@ -201,14 +201,19 @@ static const Type& structPathType(const Type& root, const std::vector<unsigned>&
 // every enclosing structure along the path, including the leaf itself.
 static bool packedMemberPath(const Type& root, const std::vector<unsigned>& path) {
   const Type* cur = &root;
+  bool alignedOverride = (cur->align > 0);
   for (unsigned f : path) {
-    if (cur->unaligned)
+    if (cur->unaligned && !alignedOverride)
       return true;
     if (f >= cur->members.size())
       return false;
+    if (cur->members[f]->ty.align > 0)
+      alignedOverride = true;
     cur = &cur->members[f]->ty;
+    if (cur->align > 0)
+      alignedOverride = true;
   }
-  return cur->unaligned;
+  return cur->unaligned && !alignedOverride;
 }
 
 // True when the leaf at `path` inside `root` is a UNION member (ADR-365): all
@@ -284,13 +289,28 @@ llvm::Type* IRGen::llvmTy(const Type& t) {
     // extent, rule 13) array member is a bare runtime-sized buffer, so its
     // field is a pointer to the element type (allocated and stored at entry).
     std::vector<llvm::Type*> mts;
-    for (const auto& m : t.members)
-      if (m->ty.isArray() && m->ty.isDynamic())
-        mts.push_back(llvm::PointerType::get(ctx_, 0));
-      else
-        mts.push_back(llvmTy(m->ty));
+    const llvm::DataLayout& dl = mod_.getDataLayout();
+    size_t off = 0;
+    for (const auto& m : t.members) {
+      llvm::Type* ft = (m->ty.isArray() && m->ty.isDynamic())
+                           ? llvm::PointerType::get(ctx_, 0)
+                           : llvmTy(m->ty);
+      unsigned naturalAl = t.unaligned ? 1u : (unsigned)dl.getABITypeAlign(ft).value();
+      if (naturalAl == 0)
+        naturalAl = 1;
+      unsigned al = m->ty.align > 0 ? (unsigned)m->ty.align : naturalAl;
+      size_t sz = dl.getTypeStoreSize(ft);
+      size_t aligned = (off + (size_t)al - 1) / (size_t)al * (size_t)al;
+      // Only explicit ALIGNED(n) overrides need an explicit padding field;
+      // natural alignment is handled implicitly by LLVM's struct layout.
+      if (m->ty.align > 0 && aligned > off)
+        mts.push_back(llvm::ArrayType::get(b_.getInt8Ty(), aligned - off));
+      mts.push_back(ft);
+      off = aligned + sz;
+    }
     // UNALIGNED structures are packed: no inter-member padding, matching a C
-    // `__attribute__((packed))` record (ADR-169).
+    // `__attribute__((packed))` record (ADR-169). Explicit ALIGNED(n) members
+    // still get padding above, so they keep their requested alignment.
     return llvm::StructType::get(ctx_, mts, t.unaligned);
   }
   case TK::Pointer:
@@ -4892,8 +4912,23 @@ void IRGen::emitGlobals() {
       gt = llvm::ArrayType::get(llvmTy(t.elementType()), (unsigned)arrayExtent(t));
       if (!s->initElems.empty()) {
         std::vector<llvm::Constant*> els;
-        for (Expr* e : s->initElems)
-          els.push_back(scalarInitConstant(t.elementType(), e));
+        const Type& et = t.elementType();
+        if (et.isStruct()) {
+          size_t extent = (size_t)arrayExtent(t);
+          size_t leaves = extent ? s->initElems.size() / extent : s->initElems.size();
+          for (size_t i = 0; i < extent; ++i) {
+            std::vector<llvm::Constant*> lc;
+            llvm::StructType* sty = llvm::cast<llvm::StructType>(llvmTy(et));
+            for (size_t k = 0; k < leaves; ++k) {
+              Expr* e = s->initElems[i * leaves + k];
+              lc.push_back(scalarInitConstant(e->ty, e));
+            }
+            els.push_back(llvm::ConstantStruct::get(sty, lc));
+          }
+        } else {
+          for (Expr* e : s->initElems)
+            els.push_back(scalarInitConstant(t.elementType(), e));
+        }
         ginit = llvm::ConstantArray::get(llvm::cast<llvm::ArrayType>(gt), els);
       } else if (t.elementType().isEvent()) {
         // A STATIC EVENT array starts complete (1) per element (rule (79)).
@@ -4928,6 +4963,8 @@ void IRGen::emitGlobals() {
     if (s->external)
       ginit = llvm::ConstantAggregateZero::get(gt);
     auto* g = new llvm::GlobalVariable(mod_, gt, false, link, ginit, s->irName.substr(1));
+    if (s->ty.align > 0)
+      g->setAlignment(llvm::Align(s->ty.align));
     symAddr_[s] = g;
   }
 }
@@ -5014,6 +5051,9 @@ void IRGen::allocaLocals(HProc* p) {
     } else {
       a = entryAlloca(llvmTy(s->ty), s->irName.substr(1));
     }
+    if (auto* ai = llvm::dyn_cast<llvm::AllocaInst>(a))
+      if (s->ty.align > 0)
+        ai->setAlignment(llvm::Align(s->ty.align));
     // P2: tag plain AUTOMATIC allocas with alias-disjoint facts so LLVM
     // knows loads through this pointer cannot be clobbered by calls or
     // stores via unrelated pointers (exercises LICM + LAA). Only plain
@@ -5347,15 +5387,27 @@ void IRGen::emitInitials(HProc* p) {
         const Type& et = sym->ty.elementType();
         llvm::Type* aty = llvm::ArrayType::get(llvmTy(et), (unsigned)arrayExtent(sym->ty));
         llvm::Value* base = addressOf(sym);
-        int i = 0;
-        for (Expr* e : sym->initElems) {
-          llvm::Value* idx = i32(i++);
-          llvm::Value* p = b_.CreateGEP(aty, base, {i32(0), idx}, "init.el");
-          Val v = initValue(et, e);
-          if (et.isChar()) {
-            storeCharTo(p, et, v, item.loc, false);
-          } else {
-            storeScalarTo(p, et, v, false);
+        if (et.isStruct()) {
+          size_t extent = (size_t)arrayExtent(sym->ty);
+          size_t leaves = extent ? sym->initElems.size() / extent : sym->initElems.size();
+          for (size_t i = 0; i < extent; ++i) {
+            std::vector<Expr*> sub(sym->initElems.begin() + i * leaves,
+                                    sym->initElems.begin() + (i + 1) * leaves);
+            llvm::Value* ep = b_.CreateGEP(aty, base, {i32(0), i32((int)i)}, "init.el");
+            size_t idx = 0;
+            emitStructInitValues(ep, et, sub, idx, item.loc);
+          }
+        } else {
+          int i = 0;
+          for (Expr* e : sym->initElems) {
+            llvm::Value* idxv = i32(i++);
+            llvm::Value* p = b_.CreateGEP(aty, base, {i32(0), idxv}, "init.el");
+            Val v = initValue(et, e);
+            if (et.isChar()) {
+              storeCharTo(p, et, v, item.loc, false);
+            } else {
+              storeScalarTo(p, et, v, false);
+            }
           }
         }
         continue;
@@ -7645,6 +7697,14 @@ void IRGen::emitStmt(HStmt* s) {
           deferCall("pli_display_decfixed", {toI64(v), i64(v.ty.scale)});
       } else if (v.ty.k == TK::FixedDec && v.ty.intBits() == 128) {
         emitWideDecOut("pli_display_decfixed128", v.reg, 0);
+      } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128 && v.ty.scale > 0) {
+        llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+        llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+        deferCall("pli_display_fixed_scaled128", {lo, hi, i64(v.ty.scale)});
+      } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128) {
+        llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+        llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+        deferCall("pli_display_fixed128", {lo, hi});
       } else if (v.ty.k == TK::FixedBin && v.ty.scale > 0) {
         // The stored integer is value*2^q; the runtime prints the point
         // (ADR-284).
@@ -10808,6 +10868,14 @@ void IRGen::emitPutDataScalar(HExpr* t, const std::string& name) {
       }
     } else if (v.ty.k == TK::FixedDec && v.ty.intBits() == 128) {
       emitWideDecOut("pli_put_list_decfixed128", v.reg, 0);
+    } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128 && v.ty.scale > 0) {
+      llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+      llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+      deferCall("pli_put_list_fixed_scaled128", {lo, hi, i64(v.ty.scale)});
+    } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128) {
+      llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+      llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+      deferCall("pli_put_list_fixed128", {lo, hi});
     } else if (v.ty.k == TK::FixedBin && v.ty.scale > 0) {
       // The stored integer is value*2^q; the runtime prints the point
       // (ADR-284).
@@ -11002,6 +11070,14 @@ void IRGen::emitPutListValue(const Val& v) {
       }
     } else if (v.ty.k == TK::FixedDec && v.ty.intBits() == 128) {
       emitWideDecOut("pli_put_list_decfixed128", v.reg, 0);
+    } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128 && v.ty.scale != 0) {
+      llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+      llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+      deferCall("pli_put_list_fixed_scaled128", {lo, hi, i64(v.ty.scale)});
+    } else if (v.ty.k == TK::FixedBin && v.ty.intBits() == 128) {
+      llvm::Value* lo = b_.CreateTrunc(v.reg, b_.getInt64Ty(), "wbin.lo");
+      llvm::Value* hi = b_.CreateTrunc(b_.CreateLShr(v.reg, (uint64_t)64, "wbin.shr"), b_.getInt64Ty(), "wbin.hi");
+      deferCall("pli_put_list_fixed128", {lo, hi});
     } else if (v.ty.k == TK::FixedBin && v.ty.scale != 0) {
       // The stored integer is value*2^q; the runtime prints the point
       // (ADR-284). Negative scale handled by runtime (Y33-6003-0 §4.5).
@@ -12799,7 +12875,7 @@ void IRGen::emitCall(HStmt* s) {
         const Type* curTy = &rty;
         for (size_t i = 0; i < relPath.size(); ++i) {
           unsigned f = relPath[i];
-          fieldPtr = b_.CreateStructGEP(llvmTy(*curTy), fieldPtr, f, "ret.gep");
+          fieldPtr = b_.CreateStructGEP(llvmTy(*curTy), fieldPtr, structFieldIndex(*curTy, f), "ret.gep");
           curTy = &curTy->members[f]->ty;
         }
         llvm::StoreInst* sp = b_.CreateStore(buf, fieldPtr);
@@ -13541,11 +13617,47 @@ llvm::Value* IRGen::arrayElementAddr(const Type& arr, llvm::Value* base,
 // GEP to a struct member at field index `f` in struct type `cur`. For a UNION
 // (ADR-202), all members share offset 0 — returns `addr` unchanged. For regular
 // structs, emits CreateStructGEP to the sequential field offset.
+unsigned IRGen::structFieldIndex(const Type& cur, unsigned f) {
+  if (cur.isUnion)
+    return 0;
+  const llvm::DataLayout& DL = mod_.getDataLayout();
+  unsigned idx = 0;
+  size_t off = 0;
+  for (unsigned i = 0; i < f; ++i) {
+    const Type& mt = cur.members[i]->ty;
+    llvm::Type* ft = mt.isArray() && mt.isDynamic()
+                         ? b_.getPtrTy()
+                         : llvmTy(mt);
+    unsigned naturalAl = cur.unaligned ? 1u : (unsigned)DL.getABITypeAlign(ft).value();
+    if (naturalAl == 0)
+      naturalAl = 1;
+    unsigned al = mt.align > 0 ? (unsigned)mt.align : naturalAl;
+    size_t sz = DL.getTypeStoreSize(ft);
+    size_t aligned = (off + (size_t)al - 1) / (size_t)al * (size_t)al;
+    if (mt.align > 0 && aligned > off)
+      ++idx; // padding field inserted before this member
+    ++idx;   // the member itself
+    off = aligned + sz;
+  }
+  // padding before the requested member
+  const Type& mt = cur.members[f]->ty;
+  llvm::Type* ft = mt.isArray() && mt.isDynamic() ? b_.getPtrTy() : llvmTy(mt);
+  unsigned naturalAl = cur.unaligned ? 1u : (unsigned)DL.getABITypeAlign(ft).value();
+  if (naturalAl == 0)
+    naturalAl = 1;
+  unsigned al = mt.align > 0 ? (unsigned)mt.align : naturalAl;
+  size_t aligned = (off + (size_t)al - 1) / (size_t)al * (size_t)al;
+  if (mt.align > 0 && aligned > off)
+    ++idx;
+  return idx;
+}
+
 llvm::Value* IRGen::structMemberGEP(const Type& cur, llvm::Value* addr, unsigned f,
                                     const char* name) {
   if (cur.isUnion)
     return addr; // union member: offset 0 (ADR-202)
-  return b_.CreateStructGEP(llvmTy(cur), addr, f, name);
+  unsigned li = structFieldIndex(cur, f);
+  return b_.CreateStructGEP(llvmTy(cur), addr, li, name);
 }
 
 // Address of a qualified member S.A.B (rule 124): descend the recorded field
@@ -13893,6 +14005,8 @@ void IRGen::storeScalarTo(llvm::Value* addr, const Type& ty, const Val& v, bool 
     llvm::StoreInst* si = b_.CreateStore(v.cpxVal(), addr);
     if (packed)
       si->setAlignment(llvm::Align(1));
+    else if (ty.align > 0)
+      si->setAlignment(llvm::Align(ty.align));
     annotateAlias(si, aliasSym);
     return;
   }
@@ -13906,6 +14020,8 @@ void IRGen::storeScalarTo(llvm::Value* addr, const Type& ty, const Val& v, bool 
   llvm::StoreInst* si = b_.CreateStore(val, addr);
   if (packed)
     si->setAlignment(llvm::Align(1));
+  else if (ty.align > 0)
+    si->setAlignment(llvm::Align(ty.align));
   annotateAlias(si, aliasSym);
 }
 
@@ -13935,6 +14051,8 @@ void IRGen::storeCharTo(llvm::Value* addr, const Type& dt, const Val& v, SourceL
     llvm::StoreInst* si = b_.CreateStore(b_.CreateTrunc(ln, b_.getInt32Ty(), "l32"), lp);
     if (packed)
       si->setAlignment(llvm::Align(1));
+    else if (dt.align > 0)
+      si->setAlignment(llvm::Align(dt.align));
   } else if (dt.isArray()) {
     // A whole fixed array copy moves every element's bytes; identical shapes
     // were checked in sema, and any residual length difference blank-pads or
@@ -15291,7 +15409,8 @@ Val IRGen::emitExpr(HExpr* e) {
         src->op == Tok::Slash) {
       Val av = emitExpr(src->a.get());
       Val bv = emitExpr(src->b.get());
-      if (av.ty.isFixed() && bv.ty.isFixed() && av.ty.scale == 0 && bv.ty.scale == 0) {
+      if (av.ty.isFixed() && bv.ty.isFixed() && av.ty.scale == 0 && bv.ty.scale == 0 &&
+        av.ty.intBits() <= 64 && bv.ty.intBits() <= 64) {
         Val v;
         v.ty = e->convTo;
         llvm::Value* ai = toI64(av, e->loc);
@@ -15438,6 +15557,24 @@ Val IRGen::emitExpr(HExpr* e) {
         llvm::Value* elem = arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, e->loc);
         llvm::Value* addr = elementMemberAddr(e->sym, e->memberPath, elem);
         const Type& el = e->ty;
+        if (el.isChar()) {
+          if (el.varying) {
+            llvm::Value* dp = b_.CreateStructGEP(llvmTy(el), addr, 1, "mvdata");
+            llvm::Value* lp = b_.CreateStructGEP(llvmTy(el), addr, 0, "mvlenp");
+            llvm::LoadInst* l32 = b_.CreateLoad(b_.getInt32Ty(), lp, "ml32");
+            if (packedMemberPath(e->sym->ty.elementType(), e->memberPath))
+              l32->setAlignment(llvm::Align(1));
+            v.ty = el;
+            v.ptr = dp;
+            v.len = b_.CreateSExt(l32, b_.getInt64Ty(), "ml64");
+            return v;
+          } else {
+            v.ty = el;
+            v.ptr = addr;
+            v.len = i64(el.len);
+            return v;
+          }
+        }
         llvm::LoadInst* r = b_.CreateLoad(llvmTy(el), addr, "aosld");
         if (packedMemberPath(e->sym->ty.elementType(), e->memberPath))
           r->setAlignment(llvm::Align(1));
@@ -15839,7 +15976,7 @@ Val IRGen::emitExpr(HExpr* e) {
           const Type* curTy = &rty;
           for (size_t i = 0; i < relPath.size(); ++i) {
             unsigned f = relPath[i];
-            fieldPtr = b_.CreateStructGEP(llvmTy(*curTy), fieldPtr, f, "ret.gep");
+            fieldPtr = b_.CreateStructGEP(llvmTy(*curTy), fieldPtr, structFieldIndex(*curTy, f), "ret.gep");
             curTy = &curTy->members[f]->ty;
           }
           llvm::StoreInst* sp = b_.CreateStore(buf, fieldPtr);
@@ -16490,7 +16627,8 @@ Val IRGen::emitExpr(HExpr* e) {
       // converted dividend precision p1. The divisor is zero-guarded before
       // the sdiv so the compute block always divides by a non-zero value.
       const bool dec = common.k == TK::FixedDec;
-      const int maxP = dec ? 31 : 63;
+      const bool wideBin = !dec && common.intBits() >= 128;
+      const int maxP = dec ? 31 : (wideBin ? 127 : 63);
       int p1 = a.ty.prec, q1 = a.ty.scale, q2 = b.ty.scale;
       if (!dec) {
         if (a.ty.k == TK::FixedDec) {
@@ -16505,11 +16643,18 @@ Val IRGen::emitExpr(HExpr* e) {
       // result width because |A_raw| < base^p1.
       llvm::Value* ai = av.reg;
       int up = maxP - p1;
-      if (up > 0)
-        ai = dec ? b_.CreateMul(ai, i128(pliPow10_128(up)), "dnum")
-                 : b_.CreateMul(ai, i64(1LL << up), "dnum");
+      if (up > 0) {
+        if (dec)
+          ai = b_.CreateMul(ai, i128(pliPow10_128(up)), "dnum");
+        else if (wideBin)
+          ai = b_.CreateMul(ai, intPowConst(b_.getInt128Ty(), 2, up), "dnum");
+        else
+          ai = b_.CreateMul(ai, i64(1LL << up), "dnum");
+      }
       llvm::Value* bi = bv.reg;
-      llvm::Value* z0 = dec ? i128(0) : i64(0);
+      if (wideBin && bi->getType()->getIntegerBitWidth() < 128)
+        bi = b_.CreateSExt(bi, b_.getInt128Ty(), "bext");
+      llvm::Value* z0 = dec ? i128(0) : (wideBin ? i128(0) : i64(0));
       llvm::Value* qv;
       if (auto* ci = llvm::dyn_cast<llvm::ConstantInt>(bi)) {
         if (ci->isZero())
@@ -16526,9 +16671,14 @@ Val IRGen::emitExpr(HExpr* e) {
         // A negative scale means the integer part is wider than the raw
         // quotient: scale it up into the scale-0 result. DECIMAL past the
         // 31-digit maximum raises FIXEDOVERFLOW (ADR-334); a BINARY value
-        // outside its 63-bit precision takes the SIZE path.
+        // outside its 63/127-bit precision takes the SIZE path.
         if (dec) {
           qv = checkedArith(Tok::Star, qv, i128(pliPow10_128(-dq)), true);
+        } else if (wideBin) {
+          llvm::Value* w = qv->getType()->getIntegerBitWidth() < 128 ? b_.CreateSExt(qv, b_.getInt128Ty(), "dnum") : qv;
+          w = b_.CreateMul(w, intPowConst(b_.getInt128Ty(), 2, -dq), "dnum");
+          w = fixedBinPrecTrap(w, maxP);
+          qv = w;
         } else {
           llvm::Value* w = b_.CreateSExt(qv, b_.getInt128Ty(), "dnum");
           w = b_.CreateMul(w, i128(pli_from_i64(1LL << -dq)), "dnum");

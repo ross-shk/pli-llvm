@@ -83,6 +83,8 @@ private:
   StmtP parseSelect(Proc* owner);        // SELECT (extension, ADR-104): desugars to IFs
   StmtP parseLoopExit(bool isIterate);   // LEAVE/ITERATE [label] (extension, ADR-105)
   StmtP parseDefineAlias();              // DEFINE ALIAS name attrs (extension, ADR-114)
+  StmtP parseDefineOrdinal();            // DEFINE ORDINAL name (members...) (extension, ADR-404)
+  StmtP parseDefineStructure();          // DEFINE STRUCTURE name ... (extension, ADR-405)
   StmtP parseDefineConstant();           // DEFINE CONSTANT name const (extension, ADR-205)
   static ExprP cloneExpr(const Expr* e); // deep copy for SELECT value lists
   std::vector<InitItem>
@@ -155,7 +157,8 @@ private:
   struct AttrBag {
     bool fixed = false, floating = false, binary = false, decimal = false;
     bool character = false, bit = false, varying = false;
-    bool varyingz = false; // VARYINGZ (IBM extension, ADR-168); implies VARYING
+    bool varyingz = false;
+    bool varying4 = false; // VARYING4 (z/OS 6.2); storage alias of VARYING in this compiler
     bool pointer = false;
     bool picture = false;    // PICTURE('...') (rules (19),(146)-(148), ADR-290)
     bool complex = false;    // COMPLEX (QR2.2/CM5): a real+imaginary pair
@@ -172,6 +175,8 @@ private:
     bool event = false;      // EVENT (rules (15),(79),(82), QR2.8): an event name
     bool aligned = false;    // ALIGNED (rule (15)): natural layout (the default)
     bool unaligned = false;  // UNALIGNED (ADR-169): packed layout for C interop
+    int alignedN = 0;        // ALIGNED(n): explicit alignment override (z/OS 6.2)
+    bool jsonNull = false;    // JSONNULL (z/OS 6.2): emit as JSON null in JSONPUT
     int prec = -1, scale = 0, slen = -1;
     bool starLen = false; // '*' string length (rule (18)): adjustable extent
     ExprP slenExpr;       // CHAR(n) runtime length expression (rule (18)); null = constant

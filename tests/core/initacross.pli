@@ -1,0 +1,14 @@
+ initacross_test: procedure options(main);
+    declare 1 a(3) initacross(('DE','Germany'),
+                              ('FE','France'),
+                              ('SP','Spain')),
+           2 b char(2),
+           2 c char(40) varying;
+    if a(1).b ^= 'DE' then do; put skip list('FAIL b1'); stop; end;
+    if a(2).b ^= 'FE' then do; put skip list('FAIL b2'); stop; end;
+    if a(3).b ^= 'SP' then do; put skip list('FAIL b3'); stop; end;
+    if a(1).c ^= 'Germany' then do; put skip list('FAIL c1'); stop; end;
+    if a(2).c ^= 'France' then do; put skip list('FAIL c2'); stop; end;
+    if a(3).c ^= 'Spain' then do; put skip list('FAIL c3'); stop; end;
+    put skip list('PASS initacross');
+ end initacross_test;

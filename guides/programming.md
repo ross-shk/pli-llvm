@@ -38,13 +38,13 @@ pli name.pli -o name && ./name
 | Topic      | What works                                                       | What doesn't yet                 |
 | ---------- | ---------------------------------------------------------------- | -------------------------------- |
 | Program    | `procedure options(main)` entry point                            | —                                |
-| Types      | FIXED BIN/DEC, FLOAT, COMPLEX, BIT, CHAR/VARYING, POINTER        | STERLING constants, PICTURE type |
+| Types      | FIXED BIN (up to 127 bits), FIXED DEC, FLOAT, COMPLEX, BIT, CHAR/VARYING/VARYING4, POINTER | STERLING constants, PICTURE type |
 | Arrays     | fixed & dynamic bounds, slices `a(i,*)`, whole-array math        | `BIT(n>1)` arrays in some spots  |
 | Storage    | BASED, CONTROLLED, DEFINED with iSUB, AREA/OFFSET                | multi-axis dynamic BASED extents |
 | Conditions | ON/SIGNAL/REVERT: ERROR, SIZE, SUBSCRIPTRANGE, ZERODIVIDE, CONVERSION, STRINGRANGE (prefix-gated), FINISH (tasks), AREA, UNDERFLOW, OVERFLOW, FIXEDOVERFLOW, named; `CHECK`/`NOCHECK` prefixes | KEYED/DIRECT file conditions |
 | I/O        | PUT/GET LIST, EDIT, DATA, STRING, FILE, OPEN/CLOSE, RECORD       | KEYED/DIRECT record; OPEN options IDENT (no-op), LINESIZE (auto-wrap), PAGESIZE (stored) |
 | Built-ins  | strings, math, arrays, misc (see `builtins.md`)                  | —                                |
-| Extensions | SELECT, LEAVE/ITERATE, DO UNTIL, DO FOREVER, TRIM, PACKAGE, OPTIONAL | —                                |
+| Extensions | SELECT, LEAVE/ITERATE, DO UNTIL, DO FOREVER, TRIM, PACKAGE, OPTIONAL, EXTCASE, ALIGNED(n), INITACROSS, JSONNULL, VARYING4, ORDINAL, typed structures, ENTRY options, 16-byte FIXED BIN | — |
 
 If a feature is missing, `pli` tells you the rule number (like `(24)` or `(91)`) instead of silently accepting it. That's a feature: gaps are always diagnosed.
 
@@ -118,11 +118,18 @@ Floats can't represent 0.1 exactly (try `0.1 + 0.2` in Python!). For money or me
 > **Python friends:** `fixed dec` is `decimal.Decimal` built into the language.  
 > **Go friends:** think of it as an integer of cents with the compiler remembering where the point goes.
 
+### Wide integers, strings and alignment
+
+- `fixed bin(127)` (and `fixed bin(p)` with `p` up to 127) is a 16-byte signed integer with the usual arithmetic, conversions and overflow traps.
+- `varying4` strings use a 4-byte length prefix: `dcl name char(100) varying4;`.
+- `aligned(n)` overrides a variable's (or structure member's) alignment; `n` must be a power of two. `aligned` on its own keeps the natural alignment.
+- `jsonnull` records a boolean metadata flag on a declaration.
+- Scale factors on `fixed bin`/`fixed dec` must be non-negative (z/OS 6.2). Scale larger than precision is still allowed and stores a fraction.
+
 Overflow of `+ - *` on fixed types can raise the `size` condition (see [Conditions](#conditions-on--signal--revert)) when you have a handler.
 
 **Not yet**
 
-- `fixed bin` precision is 31 or 63 bits; mixed widths widen to the larger side.
 - Division of two `fixed` operands keeps PL/I's maximum precision and scale, so
   `7/2` is `3.5` and truncates only when assigned to a fixed integer
   (ADR-361/362); a mixed decimal/binary pair converts the decimal side to binary
@@ -185,6 +192,39 @@ A dimension on the `like` item makes an array of that shape:
 
 The template's *own* dimension is not copied with the shape — write the extent you want on the item. The dimensions of the template's members are kept.
 
+### INITACROSS: fill an array of structures
+
+`initacross` expands one initializer across the elements of an array of structures, so you don't repeat the same values.
+
+```pli
+ dcl 1 t(2) initacross((1, 2), (3, 4)),
+       2 x fixed bin(31),
+       2 y fixed bin(31);
+```
+
+### Typed structures
+
+`define structure` names a structure shape; `type name` (or `structure(name)`) reuses it.
+
+```pli
+ define structure 1 point,
+   2 x fixed bin(31),
+   2 y fixed bin(31);
+
+ dcl p type point;
+ p.x = 10;
+```
+
+### Alignment on members
+
+A structure member can carry its own `aligned(n)`; the compiler inserts the needed padding. `unaligned` still packs members for C interop.
+
+```pli
+ dcl 1 rec,
+       2 flag bit(1),
+       2 value fixed bin(31) aligned(16);
+```
+
 **Not yet**
 
 - `like` of a non-structure, or `like` combined with its own members, is an error the compiler reports.
@@ -221,6 +261,14 @@ Two small helpers keep code tidy.
  dcl final type scores;
 
  midterm = 88;
+```
+
+`define ordinal` names an ordered set of values over `fixed bin`:
+
+```pli
+ define ordinal color (red, green, blue);
+ dcl c ordinal(color);
+ c = green;
 ```
 
 > **Beginner tip:** start with `value` for magic numbers (`max_retries`, `line_width`). Reach for `define alias` when three declarations share the same long attribute list.
@@ -663,6 +711,16 @@ One body, several names, via `entry` — handy for related calculations that sha
 ```
 
 `area(5)` is 25, `cube(5)` is 125.
+
+### External names and entry options
+
+`extcase` controls how an external entry or variable name is spelled: `lower`, `asis` or `upper`.
+
+```pli
+ declare extname entry options(extcase(asis));
+```
+
+Entries and procedures can also carry `cmpat`, `amode31`/`amode64`, `rent` and `suppress` options; these are recorded as metadata and do not change the generated ABI.
 
 ### Where a call returns
 

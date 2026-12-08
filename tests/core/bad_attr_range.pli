@@ -6,5 +6,6 @@
     declare a fixed bin(99999999999999999999);
     declare b char(99999999999999999999);
     declare c fixed bin(31, 99999999999999999999);
+    declare e fixed bin(31, -1);
     declare 9999999999 d fixed;
  end badattrrange;

@@ -168,6 +168,9 @@ struct Type {
   // the VARYING storage/operations; only the by-value C-entry boundary
   // NUL-terminates. Deliberately not part of type equivalence.
   bool varyingz = false;
+  bool varying4 = false; // VARYING4 (z/OS 6.2); storage alias of VARYING in this compiler
+  bool ordinal = false;  // ORDINAL (extension, ADR-404): named ordered value set over FIXED BINARY
+  std::string ordinalName; // DEFINE ORDINAL type name; part of type equivalence
   // Adjustable CHARACTER length (rule (18)): `CHAR(*)` on a parameter whose
   // length comes from the caller's actual argument at call time, passed as a
   // hidden i64 length argument (mirrors the `*` adjustable array extent).
@@ -182,7 +185,9 @@ struct Type {
   // struct. Only meaningful when k == TK::Struct; nested members inherit it
   // unless they carry an explicit ALIGNED. Part of type equivalence because a
   // packed and an aligned structure with the same members have different layout.
-  bool unaligned = false;
+   bool unaligned = false;
+   // ALIGNED(n) explicit alignment override (z/OS 6.2); 0 = natural/default.
+   int align = 0;
   // IMAGINARY (IBM Enterprise PL/I extension, ADR-364): a COMPLEX-typed variable
   // whose real part is always zero; a real value assigned to it is stored as
   // (0, value). Deliberately not part of type equivalence.
@@ -358,8 +363,8 @@ struct Type {
   // PL/I maximum of 31 digits) so accumulators like grand DECIMAL(25,2) over
   // 30M iterations don't overflow (ADR-191).
   int intBits() const {
-    if (k == TK::FixedBin)
-      return prec <= 31 ? 32 : 64;
+     if (k == TK::FixedBin)
+       return prec <= 31 ? 32 : (prec <= 63 ? 64 : 128);
     if (k == TK::FixedDec) {
       if (wideDec)
         return 128;
@@ -372,6 +377,7 @@ struct Type {
   std::string desc() const {
     switch (k) {
     case TK::FixedBin:
+      if (ordinal) return "ORDINAL(" + ordinalName + ")";
       return "FIXED BINARY(" + std::to_string(prec) + "," + std::to_string(scale) + ")";
     case TK::FixedDec:
       return "FIXED DECIMAL(" + std::to_string(prec) + "," + std::to_string(scale) + ")";
@@ -470,9 +476,13 @@ inline Type& Type::operator=(const Type& o) {
   wideDec = o.wideDec;
   varying = o.varying;
   varyingz = o.varyingz;
+  varying4 = o.varying4;
+  ordinal = o.ordinal;
+  ordinalName = o.ordinalName;
   starLen = o.starLen;
   controlled = o.controlled;
   unaligned = o.unaligned;
+  align = o.align; // ALIGNED(n) explicit alignment override (z/OS 6.2)
   imaginary = o.imaginary; // IMAGINARY flag (ADR-364)
   isUnion = o.isUnion;     // Union overlay layout (ADR-202)
   picture = o.picture;
@@ -491,7 +501,7 @@ inline Type& Type::operator=(Type&& o) noexcept = default;
 inline bool Type::operator==(const Type& o) const {
   if (k != o.k || prec != o.prec || scale != o.scale || len != o.len || varying != o.varying ||
       starLen != o.starLen || unaligned != o.unaligned || isUnion != o.isUnion ||
-      wideDec != o.wideDec || dims != o.dims || paramAxes != o.paramAxes)
+      wideDec != o.wideDec || ordinal != o.ordinal || ordinalName != o.ordinalName || dims != o.dims || paramAxes != o.paramAxes)
     return false;
   if (members.size() != o.members.size())
     return false;

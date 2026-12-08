@@ -1,0 +1,5 @@
+ entry_opts: proc options(main);
+    dcl f entry external options(cmpat(v2), amode64,
+          rent, suppress(nolaxentry));
+    put skip list('PASS');
+ end entry_opts;

@@ -143,6 +143,7 @@ struct DeclItem {
   std::vector<InitItem> initItems;     // INITIAL(...) itemlist (arrays, rule 26-31)
   std::string like;                    // LIKE template (rule 43): plain name or S.A.B path
   std::string typeRef;                 // TYPE <alias> (extension, ADR-114); empty = none
+  bool ordinalAttr = false;             // ORDINAL(name) attribute (extension, ADR-404)
   std::string definedBase;             // DEFINED <reference> base name (rule 24); empty = none
   std::vector<DefinedSub> definedSubs; // base subscript list; empty = whole base
   bool hasPos = false;                 // DEFINED base POSITION(n) (rule 24): the 1-based position
@@ -158,6 +159,10 @@ struct DeclItem {
   std::string offsetRef;  // OFFSET( <area-name> ) association (rule (22)); empty = none
   bool aligned = false;   // ALIGNED (rule (15)): natural layout (the default)
   bool unaligned = false; // UNALIGNED packed layout (ADR-169)
+  int alignN = 0;         // ALIGNED(n) explicit alignment override (z/OS 6.2)
+  bool jsonNull = false;  // JSONNULL metadata (z/OS 6.2)
+  bool initAcross = false; // INITACROSS rows (z/OS 6.2); see initAcrossRows
+  std::vector<InitItem> initAcrossRows; // each top-level item is a Group = one array element
   bool optional = false;  // OPTIONAL parameter (extension); valid only on parameters
   // A dynamic (runtime-extent) array that is a structure member (rule 13): its
   // field path (the indices memberAddr walks) and its bound expressions. The
@@ -182,6 +187,12 @@ struct DeclItem {
                                  // structure whose shape this entry returns;
                                  // resolved to a deep copy in sema
   std::string extName;           // EXTERNAL('name') case-sensitive C symbol
+  int extCase = 0;              // EXTCASE option: 0 default(lower),1 LOWER,2 ASIS,3 UPPER
+  int cmpat = 0;                // CMPAT(V1|V2|V3) (metadata only)
+  bool amode31 = false;         // AMODE31 (metadata only)
+  bool amode64 = false;         // AMODE64 (metadata only)
+  bool rent = false;            // RENT on fetchable entry (metadata only)
+  bool suppressNolaxentry = false; // SUPPRESS(NOLAXENTRY) (metadata only)
   bool external = false;         // EXTERNAL variable (rule (42)): module-wide storage
   bool entryByValue = false;     // ENTRY OPTIONS(LINKAGE(SYSTEM)/BYVALUE) (rule (34)):
                                  // scalar/pointer params marshal by value (C ABI)
@@ -262,6 +273,8 @@ struct Stmt {
                     // dropped in lowering after sema registers the type)
     DefineConstant, // extension (ADR-205): DEFINE CONSTANT name const (lowers
                     // to a Declare carrying the symbol, so inits emit)
+    DefineOrdinal,  // extension (ADR-404): DEFINE ORDINAL name (members...)
+    DefineStructure, // extension (ADR-405): DEFINE STRUCTURE name ...
   } kind = Null;
 
   SourceLoc loc{};
@@ -304,6 +317,12 @@ struct Stmt {
   std::string name;      // DO control variable, CALL target, ENTRY name
   Symbol* sym = nullptr; // resolved control variable / callee
   Type aliasTy;          // DEFINE ALIAS type (extension, ADR-114)
+  // DEFINE ORDINAL (extension, ADR-404): named ordered value set.
+  std::vector<std::string> ordinalMembers;
+  std::vector<ExprP> ordinalMemberValues; // parallel; null when VALUE omitted
+  int ordinalPrec = 0;
+  bool ordinalUnsigned = false;
+  bool ordinalSignedSpecified = false;
 
   // ENTRY statement (rule 56): an alternate entry point, with its own params
   // and optional RETURNS type.
@@ -566,6 +585,12 @@ inline DeclItem cloneDeclItem(const DeclItem& base) {
   r.level = base.level;
   r.isEntry = base.isEntry;
   r.extName = base.extName;
+  r.extCase = base.extCase;
+  r.cmpat = base.cmpat;
+  r.amode31 = base.amode31;
+  r.amode64 = base.amode64;
+  r.rent = base.rent;
+  r.suppressNolaxentry = base.suppressNolaxentry;
   r.entryParams = base.entryParams;
   r.entryByValue = base.entryByValue;
   r.controlled = base.controlled;
@@ -598,6 +623,11 @@ inline DeclItem cloneDeclItem(const DeclItem& base) {
   r.offsetRef = base.offsetRef;
   r.aligned = base.aligned;
   r.unaligned = base.unaligned;
+  r.alignN = base.alignN;
+  r.jsonNull = base.jsonNull;
+  r.initAcross = base.initAcross;
+  for (const auto& it : base.initAcrossRows)
+    r.initAcrossRows.push_back(cloneInitItem(it));
   r.optional = base.optional;
   r.isCondition = base.isCondition;
   r.entryVariable = base.entryVariable;

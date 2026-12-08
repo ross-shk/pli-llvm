@@ -147,7 +147,7 @@ static void parseDecConstant(const std::string& text, Expr& e) {
 static bool isScalarTypeWord(const std::string& w) {
   return w == "FIXED" || w == "FLOAT" || w == "BINARY" || w == "BIN" || w == "DECIMAL" || w == "DEC" ||
          w == "CHARACTER" || w == "CHAR" || w == "BIT" || w == "VARYING" || w == "VAR" ||
-         w == "VARYINGZ" || w == "VARZ" || w == "ALIGNED" || w == "UNALIGNED" ||
+         w == "VARYINGZ" || w == "VARZ" || w == "VARYING4" || w == "VAR4" || w == "ALIGNED" || w == "UNALIGNED" ||
          w == "POINTER" || w == "PTR" || w == "AREA" || w == "OFFSET";
 }
 
@@ -346,6 +346,11 @@ std::unique_ptr<Program> Parser::parse() {
     if (cur().isWord("DEFINE") && peek().isWord("ALIAS")) {
       if (StmtP d = parseDefineAlias())
         prog_->defines.push_back(std::move(d));
+    } else if (cur().isWord("DEFINE") && (peek().isWord("ORDINAL") || peek().isWord("STRUCTURE") || peek().isWord("STRUCT"))) {
+      StmtP d;
+      if (peek().isWord("ORDINAL")) d = parseDefineOrdinal();
+      else d = parseDefineStructure();
+      if (d) prog_->defines.push_back(std::move(d));
     } else if (cur().isWord("DEFINE") && peek().isWord("CONSTANT")) {
       // DEFINE CONSTANT at file scope is not implemented in this stage
       // (ADR-205): constants live in a procedure frame, like VALUE does.
@@ -408,6 +413,117 @@ StmtP Parser::parseDefineAlias() {
     resync();
     return nullptr;
   }
+  return st;
+}
+
+// define-ordinal-statement (extension, ADR-404): DEFINE ORDINAL name (member[, ...])
+// [PRECISION(n)] [SIGNED|UNSIGNED];
+StmtP Parser::parseDefineOrdinal() {
+  SourceLoc loc = cur().loc;
+  advance(); // DEFINE
+  if (!atWord("ORDINAL")) {
+    d_.error(cur().loc, "expected ORDINAL after DEFINE (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  advance(); // ORDINAL
+  if (!at(Tok::Word)) {
+    d_.error(cur().loc, "expected an ordinal type name after DEFINE ORDINAL (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  std::string name = cur().text;
+  advance();
+  if (!eat(Tok::LParen)) {
+    d_.error(cur().loc, "expected '(' after the ordinal type name (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  auto st = std::make_unique<Stmt>();
+  st->kind = Stmt::DefineOrdinal;
+  st->loc = loc;
+  st->name = name;
+  // member list
+  for (;;) {
+    if (!at(Tok::Word)) {
+      d_.error(cur().loc, "expected a member name in the ordinal value list (ADR-404)", "");
+      break;
+    }
+    std::string member = cur().text;
+    advance();
+    st->ordinalMembers.push_back(member);
+    ExprP val = nullptr;
+    if (atWord("VALUE")) {
+      advance();
+      if (!eat(Tok::LParen)) {
+        d_.error(cur().loc, "expected '(' after VALUE (ADR-404)", "");
+      } else {
+        val = parseExpr();
+        if (!eat(Tok::RParen)) {
+          d_.error(cur().loc, "expected ')' after the VALUE expression (ADR-404)", "");
+        }
+      }
+    }
+    st->ordinalMemberValues.push_back(std::move(val));
+    if (!eat(Tok::Comma))
+      break;
+  }
+  if (!eat(Tok::RParen)) {
+    d_.error(cur().loc, "expected ')' after the ordinal value list (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  // Optional PRECISION/PREC ( n ) and SIGNED/UNSIGNED, in any order.
+  for (;;) {
+    if (atWord("PRECISION") || atWord("PREC")) {
+      advance();
+      if (!eat(Tok::LParen)) {
+        d_.error(cur().loc, "expected '(' after PRECISION (ADR-404)", "");
+      } else {
+        if (at(Tok::Number)) {
+          st->ordinalPrec = boundedNonNeg(cur().text, cur().loc, d_, "precision", "(16)");
+          advance();
+        }
+        expect(Tok::RParen, "(16)");
+      }
+      continue;
+    }
+    if (atWord("SIGNED")) {
+      st->ordinalSignedSpecified = true;
+      st->ordinalUnsigned = false;
+      advance();
+      continue;
+    }
+    if (atWord("UNSIGNED")) {
+      st->ordinalSignedSpecified = true;
+      st->ordinalUnsigned = true;
+      advance();
+      continue;
+    }
+    break;
+  }
+  if (!eat(Tok::Semi)) {
+    d_.error(cur().loc, "expected ';' after the DEFINE ORDINAL statement (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  return st;
+}
+
+// define-structure-statement (extension, ADR-405): reuse DECLARE's structure
+// parsing, then mark the statement so sema registers the level-1 names as
+// typed structure aliases instead of allocating variables.
+StmtP Parser::parseDefineStructure() {
+  advance(); // DEFINE
+  if (!(atWord("STRUCTURE") || atWord("STRUCT"))) {
+    d_.error(cur().loc, "expected STRUCTURE after DEFINE (ADR-405)", "");
+    resync();
+    return nullptr;
+  }
+  advance(); // STRUCTURE/STRUCT
+  auto st = parseDeclare();
+  if (st)
+    st->kind = Stmt::DefineStructure;
   return st;
 }
 
@@ -1239,6 +1355,10 @@ StmtP Parser::keywordStatement(Proc* owner, const std::vector<std::string>& labe
     // peek() only reads ahead, so it is safe in both probe and real modes.
     if (peek().isWord("CONSTANT"))
       return parseDefineConstant();
+    if (peek().isWord("ORDINAL"))
+      return parseDefineOrdinal();
+    if (peek().isWord("STRUCTURE") || peek().isWord("STRUCT"))
+      return parseDefineStructure();
     return parseDefineAlias();
   } // extensions (ADR-114, ADR-205)
   if (kw("IF")) {
@@ -1772,6 +1892,7 @@ StmtP Parser::parseDeclare() {
             mi.nonprint = m.nonprint;
             mi.external = m.external;
             mi.extName = m.extName;
+            mi.extCase = m.extCase;
             mi.offset = m.offset;
             mi.offsetRef = m.offsetRef;
             mi.area = m.area;
@@ -1939,6 +2060,7 @@ StmtP Parser::parseDeclare() {
             mi.nonprint = m.nonprint;
             mi.external = m.external;
             mi.extName = m.extName;
+            mi.extCase = m.extCase;
             mi.offset = m.offset;
             mi.offsetRef = m.offsetRef;
             mi.area = m.area;
@@ -2003,7 +2125,12 @@ StmtP Parser::parseDeclare() {
         // Per-name flags
         item.external = base.external;
         item.extName = base.extName;
-        item.offset = base.offset;
+        item.extCase = base.extCase;
+        item.cmpat = base.cmpat;
+        item.amode31 = base.amode31;
+        item.amode64 = base.amode64;
+        item.rent = base.rent;
+        item.suppressNolaxentry = base.suppressNolaxentry;
         item.offsetRef = base.offsetRef;
         // area and areaSize are per-allocation
         item.area = base.area;
@@ -2185,6 +2312,14 @@ bool Parser::parseScalarAttr(AttrBag& bag, const char* rule) {
       if (a > 0)
         bag.slen = a;
     }
+    return true;
+  }
+  if (w == "VARYING4" || w == "VAR4") {
+    // VARYING4 (z/OS 6.2): 4-byte length prefix; this compiler stores VARYING
+    // with an i32 length, so it is an alias of VARYING here.
+    bag.varying = true;
+    bag.varying4 = true;
+    advance();
     return true;
   }
   if (w == "VARYINGZ" || w == "VARZ") {
@@ -2410,6 +2545,20 @@ void Parser::parseDeclTail(DeclItem& item) {
         }
         continue;
       }
+      if (w == "INITACROSS") {
+        // INITACROSS (z/OS 6.2): array-of-structure initializer convenience.
+        // Stored as rows; sema transposes into per-member INITIAL lists.
+        if (item.init || !item.initItems.empty() || item.initCall || item.valueInit)
+          d_.error(cur().loc, "INITACROSS cannot be combined with INITIAL or VALUE", "(26)");
+        advance();
+        if (!eat(Tok::LParen)) {
+          d_.error(cur().loc, "expected '(' after INITACROSS", "(26)");
+          continue;
+        }
+        item.initAcrossRows = parseInitialList(/*topLevel=*/true);
+        item.initAcross = true;
+        continue;
+      }
       if (w == "TYPE") {
         // TYPE <alias> (extension, ADR-114): the declaration takes its type
         // from a defined alias. Combining it with explicit data attributes
@@ -2421,6 +2570,25 @@ void Parser::parseDeclTail(DeclItem& item) {
         } else {
           item.typeRef = cur().text;
           advance();
+        }
+        continue;
+      }
+
+      if (w == "ORDINAL") {
+        // ORDINAL(name) (extension, ADR-404): the declaration's type comes
+        // from a DEFINE ORDINAL. Stored like TYPE, with an ordinal marker.
+        advance();
+        if (!eat(Tok::LParen)) {
+          d_.error(cur().loc, "expected '(' after ORDINAL (ADR-404)", "");
+        } else {
+          if (!at(Tok::Word)) {
+            d_.error(cur().loc, "expected an ordinal type name after ORDINAL (ADR-404)", "");
+          } else {
+            item.typeRef = cur().text;
+            item.ordinalAttr = true;
+            advance();
+          }
+          expect(Tok::RParen, "(16)");
         }
         continue;
       }
@@ -2465,8 +2633,22 @@ void Parser::parseDeclTail(DeclItem& item) {
       if (w == "ALIGNED") {
         // ALIGNED (rule (15)) is the default LLVM struct layout; an explicit
         // ALIGNED re-aligns a member inside an UNALIGNED structure (ADR-169).
+        // ALIGNED(n) (z/OS 6.2) overrides the alignment of the item.
         bag.aligned = true;
         advance();
+        if (at(Tok::LParen)) {
+          advance();
+          if (at(Tok::Number)) {
+            int v = (int)std::stoll(cur().text);
+            if (v <= 0 || (v & (v - 1)) != 0)
+              d_.error(cur().loc, "ALIGNED alignment must be a power of two", "(15)");
+            bag.alignedN = v;
+            advance();
+          } else {
+            d_.error(cur().loc, "expected an alignment value in ALIGNED(...)", "(15)");
+          }
+          expect(Tok::RParen, "(15)");
+        }
         continue;
       }
       if (w == "UNALIGNED") {
@@ -2506,6 +2688,19 @@ void Parser::parseDeclTail(DeclItem& item) {
         }
         continue;
       }
+      if (w == "EXTCASE") {
+        item.extCase = 0;
+        advance();
+        if (at(Tok::LParen)) {
+          advance();
+          if (atWord("LOWER")) { item.extCase = 1; advance(); }
+          else if (atWord("ASIS")) { item.extCase = 2; advance(); }
+          else if (atWord("UPPER")) { item.extCase = 3; advance(); }
+          else { d_.warn(cur().loc, "ignoring unsupported EXTCASE value", "(34)"); advance(); }
+          if (at(Tok::RParen)) advance();
+        }
+        continue;
+      }
       if (w == "OPTIONS") {
         // ENTRY OPTIONS (rule (34)): LINKAGE(SYSTEM) and BYVALUE both select
         // C-ABI by-value scalar marshalling, validated against ENTRY in sema
@@ -2526,6 +2721,37 @@ void Parser::parseDeclTail(DeclItem& item) {
                   advance();
                   item.entryByValue = true;
                 }
+                expect(Tok::RParen, "(34)");
+              }
+            } else if (atWord("EXTCASE")) {
+              advance();
+              if (expect(Tok::LParen, "(34)")) {
+                if (atWord("LOWER")) { item.extCase = 1; advance(); }
+                else if (atWord("ASIS")) { item.extCase = 2; advance(); }
+                else if (atWord("UPPER")) { item.extCase = 3; advance(); }
+                else {
+                  d_.warn(cur().loc, "ignoring unsupported EXTCASE value", "(34)");
+                  advance();
+                }
+                expect(Tok::RParen, "(34)");
+              }
+            } else if (atWord("CMPAT")) {
+              advance();
+              if (expect(Tok::LParen, "(34)")) {
+                if (atWord("V1")) { item.cmpat = 1; advance(); }
+                else if (atWord("V2")) { item.cmpat = 2; advance(); }
+                else if (atWord("V3")) { item.cmpat = 3; advance(); }
+                else { d_.warn(cur().loc, "ignoring unsupported CMPAT value", "(34)"); advance(); }
+                expect(Tok::RParen, "(34)");
+              }
+            } else if (atWord("AMODE31")) { item.amode31 = true; advance(); }
+            else if (atWord("AMODE64")) { item.amode64 = true; advance(); }
+            else if (atWord("RENT")) { item.rent = true; advance(); }
+            else if (atWord("SUPPRESS")) {
+              advance();
+              if (expect(Tok::LParen, "(34)")) {
+                if (atWord("NOLAXENTRY")) { item.suppressNolaxentry = true; advance(); }
+                else { d_.warn(cur().loc, "ignoring unsupported SUPPRESS value", "(34)"); advance(); }
                 expect(Tok::RParen, "(34)");
               }
             } else {
@@ -2851,14 +3077,22 @@ void Parser::parseDeclTail(DeclItem& item) {
         bag.complex = true;
         continue;
       }
-      if (w == "IMAGINARY") {
-        // IMAGINARY (IBM Enterprise PL/I extension, ADR-364): arithmetic data
-        // stored as COMPLEX with a zero real part; a real value assigned to it
-        // becomes (0, value).
-        advance();
-        bag.imaginary = true;
-        continue;
-      }
+       if (w == "IMAGINARY") {
+         // IMAGINARY (IBM Enterprise PL/I extension, ADR-364): arithmetic data
+         // stored as COMPLEX with a zero real part; a real value assigned to it
+         // becomes (0, value).
+         advance();
+         bag.imaginary = true;
+         continue;
+       }
+       if (w == "JSONNULL") {
+         // JSONNULL (z/OS 6.2): item is emitted as JSON null by JSONPUT*.
+         // No runtime effect here (JSON built-ins are out of scope); accepted
+         // as metadata.
+         advance();
+         bag.jsonNull = true;
+         continue;
+       }
       if (w == "CONTROLLED" || w == "CTL" || w == "CTL") {
         // controlled-attribute (rule (15), ADR-140): storage managed by an
         // explicit generation stack; consumed like the other storage classes.
@@ -3082,6 +3316,8 @@ void Parser::parseDeclTail(DeclItem& item) {
     d_.error(item.loc, "VARYING requires CHARACTER or BIT", "(15)");
   if (bag.varyingz && !bag.character)
     d_.error(item.loc, "VARYINGZ requires CHARACTER", "(15)");
+  if (bag.varying4 && !bag.character && !bag.bit)
+    d_.error(item.loc, "VARYING4 requires CHARACTER or BIT", "(15)");
   if (bag.pointer &&
       (bag.character || bag.bit || bag.fixed || bag.floating || bag.binary || bag.decimal))
     d_.error(item.loc, "POINTER cannot be combined with a data attribute", "(15)");
@@ -3157,6 +3393,7 @@ void Parser::parseDeclTail(DeclItem& item) {
     // size at call time. VARYING stays diagnosed there (deferred).
     item.ty = Type::chr(bag.slen > 0 ? bag.slen : 1, bag.varying);
     item.ty.varyingz = bag.varyingz;
+    item.ty.varying4 = bag.varying4;
     if (bag.starLen)
       item.ty.starLen = true;
     item.slenExpr = std::move(bag.slenExpr);
@@ -3180,8 +3417,12 @@ void Parser::parseDeclTail(DeclItem& item) {
   }
   item.ty.dims = arrDims;
   item.controlled = bag.controlled;
-  item.aligned = bag.aligned;
-  item.unaligned = bag.unaligned;
+   item.aligned = bag.aligned;
+   item.unaligned = bag.unaligned;
+   item.alignN = bag.alignedN;
+   item.jsonNull = bag.jsonNull;
+   item.ty.align = bag.alignedN;
+   item.ty.unaligned = bag.unaligned;
   item.area = bag.area;
   item.areaSize = std::move(bag.areaSize);
   item.areaStar = bag.areaStar;
@@ -3312,14 +3553,14 @@ bool Parser::tryParseDimension(std::vector<Dim>& out, std::vector<ExprP>& dynBou
   auto isAttrWord = [&](const std::string& w) {
     return w == "FIXED" || w == "FLOAT" || w == "BINARY" || w == "BIN" || w == "BIN" || w == "DECIMAL" || w == "DEC" ||
            w == "DEC" || w == "CHARACTER" || w == "CHAR" || w == "CHAR" || w == "BIT" || w == "VARYING" || w == "VAR" ||
-           w == "VARYINGZ" || w == "VAR" || w == "VARZ" || w == "STATIC" || w == "AUTOMATIC" || w == "AUTO" ||
+           w == "VARYINGZ" || w == "VAR" || w == "VARZ" || w == "VARYING4" || w == "VAR4" || w == "STATIC" || w == "AUTOMATIC" || w == "AUTO" ||
            w == "AUTO" || w == "ALIGNED" || w == "UNALIGNED" || w == "INTERNAL" || w == "INT" || w == "INITIAL" || w == "INIT" ||
            w == "INIT" || w == "VALUE" || w == "TYPE" || w == "EXTERNAL" || w == "EXT" || w == "EXT" ||
            w == "OPTIONAL" || w == "POINTER" || w == "PTR" || w == "PTR" || w == "BASED" || w == "CONTROLLED" || w == "CTL" ||
            w == "CTL" || w == "AREA" || w == "OFFSET" || w == "VARIABLE" || w == "TASK" ||
            w == "EVENT" || w == "CELL" || w == "UNION" || w == "SECONDARY" || w == "PICTURE" || w == "PIG" ||
            w == "PIC" || w == "LABEL" || w == "COMPLEX" || w == "CPLX" || w == "CPLX" || w == "REAL" ||
-           w == "LIKE" || w == "FILE" || w == "ENTRY" || w == "DEFINED" || w == "DEF" || w == "DEF";
+           w == "LIKE" || w == "FILE" || w == "ENTRY" || w == "DEFINED" || w == "DEF" || w == "DEF" || w == "INITACROSS" || w == "ORDINAL";
   };
   if (at(Tok::Word) && isAttrWord(cur().text)) {
     out = std::move(axes);
@@ -3583,6 +3824,7 @@ bool Parser::parseDescriptorType(Type& out) {
     if (hasStar) {
       out = Type::chr(bag.slen > 0 ? bag.slen : 1, bag.varying);
       out.varyingz = bag.varyingz;
+      out.varying4 = bag.varying4;
       if (bag.starLen)
         out.starLen = true;
       out.controlled = bag.controlled;

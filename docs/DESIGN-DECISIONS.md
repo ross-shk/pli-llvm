@@ -14987,7 +14987,75 @@ objects: adds allocation and failure paths, and changes the static
 `rt_cond`: those types are the fiber scheduler's own state and must stay
 embeddable.
 
-## ADR-402 — RISC-V 64 cross-compile target
+## ADR-402 — EXTCASE option: external symbol casing
+
+**Context.** z/OS 6.2 `ENTRY ... OPTIONS(EXTCASE(LOWER|ASIS|UPPER))` (and the
+`EXTCASE` attribute on external names) controls the casing of the generated
+external symbol. The compiler's default external spelling folds to lowercase
+(ADR-393); EXTCASE(UPPER)/ASIS fold to uppercase, EXTCASE(LOWER) keeps
+lowercase. EXTERNAL('exact') still wins and ignores EXTCASE.
+
+**Decision.** Store an `extCase` (0 default, 1 LOWER, 2 ASIS, 3 UPPER) on
+`DeclItem`/`ast`; parse it both as a standalone attribute and inside the
+ENTRY OPTIONS list; apply it in sema when computing `sym->irName` and
+`extName` is empty. No changes to runtime or target ABI.
+
+**Consequences.** Existing lowercase-default tests keep passing; EXTCASE only
+affects symbol spelling. ASIS is treated as uppercase because the lexer folds
+identifiers to uppercase (CASE(ASIS) compiler option not implemented).
+
+## ADR-403 — FIXED BINARY precision extended to 127 (16-byte integers)
+
+**Context.** z/OS 6.2 permits `FIXED BINARY(p)` with `p` up to 127, stored
+in 16 bytes. The compiler already used i128 storage for wide DECIMAL, so the
+storage width, type promotion, arithmetic, conversion, overflow traps, and
+list-directed/DISPLAY I/O are extended to serve `FIXED BINARY(64..127)`.
+
+**Decision.** Raise the declared precision limit for `FIXED BINARY` from 63 to
+127; `Type::intBits()` maps precision 64..127 to 128. Sema result types and
+division use 127 for wide binary operands. IRGen lowers arithmetic in i128
+with the existing `checkedArith` overflow path, conversions use i128/i256 as
+needed, and list-directed/DISPLAY I/O use new `pli_*_fixed128` runtime
+routines passing the value as (lo, hi) halves. `FIXED BINARY` scale limits
+remain 0..62.
+
+## ADR-404 — DEFINE ORDINAL extension
+
+**Context.** z/OS 6.2 permits `DEFINE ORDINAL name (member [VALUE(expr)], ...)`,
+with optional `PRECISION(n)` and `SIGNED`/`UNSIGNED`, and declarations of the
+form `DECLARE x ORDINAL(name)` (or `TYPE name`). An ordinal is a named
+ordered value set over `FIXED BINARY`.
+
+**Decision.** Implement `DEFINE ORDINAL` as an extension (ADR-404). The ordinal
+type is represented internally as a `FIXED BINARY` type carrying an ordinal
+name, so storage, arithmetic-free conversion, and I/O reuse the existing
+binary path. Member names are registered as value constants of that ordinal
+type. Values must be strictly increasing integer constants; precision defaults
+to the range when omitted. Ordinals compare and assign only with members or
+variables of the same ordinal type.
+
+## ADR-405 — DEFINE STRUCTURE / typed structures
+
+**Context.** z/OS 6.2 permits `DEFINE STRUCTURE name` with a level-numbered
+member list, and declarations of the form `DECLARE x TYPE name` (or
+`STRUCTURE(name)`), giving a named "strong" structure type.
+
+**Decision.** Implement `DEFINE STRUCTURE` by reusing the existing DECLARE
+structure parser and hierarchy builder; each level-1 name is registered as an
+alias to the built structure type, so `TYPE name` and member qualification
+reuse the existing structure path. File-scope and procedure-scope definitions
+are both supported.
+
+## ADR-406 — Non-negative FIXED scale factors (z/OS 6.2)
+
+**Context.** z/OS 6.2 requires all FIXED BIN and FIXED DEC scale factors to be
+non-negative. TR 25.084 rule (16)/(17) and Y33-6003-0 §4.5 permit signed
+scale factors, but z/OS 6.2 narrows this to `q >= 0`.
+
+**Decision.** Sema rejects a negative scale factor on a FIXED BIN/DEC
+declaration with rule (16). Scale greater than precision remains accepted.
+
+## ADR-407 — RISC-V 64 cross-compile target
 
 **Context.** The cross-compile target set stopped at x86_64 and AArch64:
 the static LLVM stash built only those codegen backends, the embedded link
@@ -15032,3 +15100,4 @@ there is no embedded MSVC platform runtime, so MinGW (`x86_64-pc-windows-gnu`)
 remains the supported Windows cross triple. Building RISC-V runtime bitcode
 with the host clang baseline (soft-float): incompatible with the lp64d sysroot
 and libc ABI.
+

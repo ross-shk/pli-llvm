@@ -1,0 +1,12 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* typed structure extension (ADR-405) */
+ define structure 1 Pair,
+   2 a fixed bin(31),
+   2 b fixed bin(31);
+ typedstruct: procedure options(main);
+    declare p type Pair;
+    p.a = 1;
+    p.b = 2;
+    if p.a + p.b = 3 then put skip list('PASS typed_struct');
+    else put skip list('FAIL typed_struct');
+ end typedstruct;
