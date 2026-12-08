@@ -431,7 +431,7 @@ missing `THEN` under the offending token — for the unambiguous recovery cases
 | Diagnostic tests | `bad_*.pli` cases must fail as expected | Implemented |
 | Coverage ledger | `GRAMMAR-COVERAGE.md` maps each rule to implementation notes and tests | Maintained with feature work |
 | Corpus compilation, differential tests, grammar fuzzing | Proposed broader conformance tools | Roadmap; see implementation plans |
-| QEMU cross-compile | `tests/driver/qemu_cross.sh` — `-emit-llvm` triple preservation + link+run under `qemu-<arch>-static` for all runtime-supported platforms (Linux musl + gnu x86_64/aarch64/arm/riscv64 with QEMU execution; Windows gnu + macOS emit-llvm only); local image `docker/Dockerfile.qemu-test`, CI on ubuntu-latest | Implemented (Phase 1: x86_64 + aarch64 Linux) |
+| QEMU cross-compile | `tests/driver/qemu_cross.sh` — `-emit-llvm` triple preservation + link+run under `qemu-<arch>-static` for all runtime-supported platforms (Linux musl + gnu x86_64/aarch64/arm/riscv64 with QEMU execution; Windows gnu + macOS emit-llvm only); local image `docker/Dockerfile.qemu-test`, CI on ubuntu-latest | Implemented (Phase 2: x86_64 + aarch64 + riscv64 Linux) |
 
 ## 8. Current implementation snapshot
 

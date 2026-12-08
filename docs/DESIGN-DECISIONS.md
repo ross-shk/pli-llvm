@@ -14986,3 +14986,49 @@ objects: adds allocation and failure paths, and changes the static
 `rt_worker` array's initialization. Avoiding locks by value in `rt_lock`/
 `rt_cond`: those types are the fiber scheduler's own state and must stay
 embeddable.
+
+## ADR-402 — RISC-V 64 cross-compile target
+
+**Context.** The cross-compile target set stopped at x86_64 and AArch64:
+the static LLVM stash built only those codegen backends, the embedded link
+sysroot carried only those musl arches, and the runtime had no RISC-V fiber
+context switch. RISC-V 64 Linux is a supported QEMU test arch (package tables,
+`qemu_cross.sh`), so leaving it out made the cross-test list and the shipped
+target list disagree. `x86_64-pc-windows-msvc` cannot be used as a Windows
+cross target from Linux (no embedded MSVC platform runtime); the GNU triple is
+the supported Windows cross target.
+
+**Decision.** Add `riscv64-unknown-linux-gnu` as a first-class cross target:
+
+- Build the stash with `LLVM_TARGETS_TO_BUILD="X86;AArch64;RISCV"` and map
+  `RISCVCodeGen`/`RISCVAsmParser`/`RISCVDisassembler`/`RISCVDesc`/`RISCVInfo`
+  into the static link. Without the mapped components `InitializeAllTargets`
+  cannot register RISC-V even when the archive is present.
+- Vendor a real platform blob at
+  `runtime/platform/posix/vendored/riscv64-unknown-linux-gnu/pli_rtplat.bc`,
+  built by `scripts/build_riscv_runtime.sh` (clang `-target
+  riscv64-unknown-linux-gnu`, glibc cross headers) and linked with the RISC-V
+  fiber assembly. The blob matches the requested arch+OS (ADR-397), so it also
+  serves `riscv64-unknown-linux-musl`.
+- Embed a RISC-V musl link sysroot under `platform/linux-musl/riscv64/`
+  (musl 1.2.4 built with `riscv64-linux-gnu-gcc`, plus `libgcc.a` +
+  `libatomic.a` as `libpli_builtins-riscv64.a`). CMake embeds all three musl
+  arches in every build.
+- Create the RISC-V TargetMachine with `generic-rv64` and
+  `+m,+a,+f,+d,+c,+zicsr,+zifencei`. The bare `generic` CPU has no FPU, which
+  produced soft-float calls (`__adddf3`, `__ltdf2`) against an lp64d userland
+  and an ELF object whose ABI flag disagreed with its code.
+
+**Consequences.** A Windows or Linux `pli` can compile, link, and run
+`riscv64-unknown-linux-{gnu,musl}` programs; QEMU executes them in
+`qemu_cross.sh`/`cross_smoke.sh`. The repository grows by the vendored bitcode
+plus the musl sysroot (~5 MB). Hosts with RISC-V system headers still build the
+platform blob from source; hosts without them use the vendored blob (ADR-400).
+The static stash must be republished and `scripts/llvm_static.pins` updated
+before consumers can fetch the RISC-V-enabled archives.
+
+**Rejected.** Using `x86_64-pc-windows-msvc` as the Windows cross target:
+there is no embedded MSVC platform runtime, so MinGW (`x86_64-pc-windows-gnu`)
+remains the supported Windows cross triple. Building RISC-V runtime bitcode
+with the host clang baseline (soft-float): incompatible with the lp64d sysroot
+and libc ABI.

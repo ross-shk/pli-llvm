@@ -617,7 +617,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "pli on Linux links fully static against musl; static LLVM archives are required (set PLI_LLVM_STATIC_PREFIX). Distro shared libLLVM cannot be part of a -static final link.")
   endif()
   if(NOT PLI_LLVM_STATIC_PREFIX)
-    message(FATAL_ERROR "PLI_LLVM_STATIC_PREFIX is required for static-musl Linux builds (source-built LLVM 23, X86+AArch64 archives)")
+    message(FATAL_ERROR "PLI_LLVM_STATIC_PREFIX is required for static-musl Linux builds (source-built LLVM 23, X86+AArch64+RISCV archives)")
   endif()
   # PLI_MUSL_ROOT: optional override for a non-standard musl sysroot prefix
   # (must contain lib/libc.a and include/). Auto-detect Debian/Ubuntu layout.
@@ -677,8 +677,8 @@ else()
   llvm_map_components_to_libnames(llvm_libs_core
     Core IRReader Support BitReader BitWriter Linker ProfileData)
   # MC/Target: the distro prefix builds all targets (initializeAllTargets()
-  # needs them all); the hermetic static prefix only builds X86+AArch64, so
-  # map just those — other --triple values already diagnose "no target" at
+  # needs them all); the hermetic static prefix only builds X86+AArch64+RISCV,
+  # so map just those — other --triple values already diagnose "no target" at
   # TargetMachine creation instead of failing configure.
   if(PLI_LLVM_STATIC_PREFIX)
     llvm_map_components_to_libnames(llvm_libs_mc
@@ -686,6 +686,7 @@ else()
       CodeGen SelectionDAG GlobalISel Option
       X86CodeGen X86AsmParser X86Disassembler X86Desc X86Info
       AArch64CodeGen AArch64AsmParser AArch64Disassembler AArch64Desc AArch64Info
+      RISCVCodeGen RISCVAsmParser RISCVDisassembler RISCVDesc RISCVInfo
       WindowsManifest WindowsDriver LibDriver
       Passes LTO DTLTO)
   else()
@@ -1270,7 +1271,7 @@ endif()
 
 # Embedded link sysroots (ADR-227/ADR-395: single-binary cross compiler).
 # All three OS families' link sysroots are embedded in every build:
-#   musl (ELF, multi-arch: x86_64 + aarch64) under platform/linux-musl/<arch>/
+#   musl (ELF, multi-arch: x86_64 + aarch64 + riscv64) under platform/linux-musl/<arch>/
 #   mingw (COFF) under platform/windows-mingw/
 #   .tbd stubs (MachO) under platform/darwin-sdk/
 # Musl logical paths are arch-prefixed (x86_64/crt1.o, aarch64/crt1.o, ...);
@@ -1281,8 +1282,8 @@ set(PLI_SYSROOT_GEN_CPPS "")
 set(PLI_SYSROOT_ABS "")
 set(PLI_SYSROOT_MISSING "")
 
-# Musl: both arches.
-foreach(_arch IN ITEMS x86_64 aarch64)
+# Musl: every embedded arch.
+foreach(_arch IN ITEMS x86_64 aarch64 riscv64)
   set(_musl_dir "${CMAKE_SOURCE_DIR}/platform/linux-musl/${_arch}")
   set(_musl_files crt1.o crti.o crtn.o libc.a libdl.a libm.a libpthread.a librt.a "libpli_builtins-${_arch}.a")
   foreach(f ${_musl_files})
