@@ -156,11 +156,13 @@ The pinned static toolchain is fetched once and verified by sha256; no distro LL
 Single command (recommended):
 
 ```pwsh
-.\scripts\build.ps1
+.\build.ps1          # configure + build
+.\build.ps1 run      # build and show version
+.\build.ps1 clean    # remove build dir
+.\build.ps1 test     # build and run tests
 ```
 
-`build.ps1` runs `vcvarsall.bat x64`, fetches the pinned static LLVM, configures Ninja + clang-cl,
-and builds `build/cmake/pli.exe` — self-contained, no vcpkg or external DLLs.
+`build.ps1` sets up clang-cl + Ninja, fetches the pinned static LLVM via `PLI_LLVM_STATIC_PREFIX`, and builds `build/cmake/pli.exe` — self-contained, no vcpkg or external DLLs.
 
 ## Test
 
