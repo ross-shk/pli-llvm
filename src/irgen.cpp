@@ -295,7 +295,7 @@ llvm::Type* IRGen::llvmTy(const Type& t) {
       llvm::Type* ft = (m->ty.isArray() && m->ty.isDynamic())
                            ? llvm::PointerType::get(ctx_, 0)
                            : llvmTy(m->ty);
-      unsigned naturalAl = (unsigned)dl.getABITypeAlign(ft).value();
+      unsigned naturalAl = t.unaligned ? 1u : (unsigned)dl.getABITypeAlign(ft).value();
       if (naturalAl == 0)
         naturalAl = 1;
       unsigned al = m->ty.align > 0 ? (unsigned)m->ty.align : naturalAl;
@@ -13628,7 +13628,7 @@ unsigned IRGen::structFieldIndex(const Type& cur, unsigned f) {
     llvm::Type* ft = mt.isArray() && mt.isDynamic()
                          ? b_.getPtrTy()
                          : llvmTy(mt);
-    unsigned naturalAl = (unsigned)DL.getABITypeAlign(ft).value();
+    unsigned naturalAl = cur.unaligned ? 1u : (unsigned)DL.getABITypeAlign(ft).value();
     if (naturalAl == 0)
       naturalAl = 1;
     unsigned al = mt.align > 0 ? (unsigned)mt.align : naturalAl;
@@ -13642,7 +13642,7 @@ unsigned IRGen::structFieldIndex(const Type& cur, unsigned f) {
   // padding before the requested member
   const Type& mt = cur.members[f]->ty;
   llvm::Type* ft = mt.isArray() && mt.isDynamic() ? b_.getPtrTy() : llvmTy(mt);
-  unsigned naturalAl = (unsigned)DL.getABITypeAlign(ft).value();
+  unsigned naturalAl = cur.unaligned ? 1u : (unsigned)DL.getABITypeAlign(ft).value();
   if (naturalAl == 0)
     naturalAl = 1;
   unsigned al = mt.align > 0 ? (unsigned)mt.align : naturalAl;
