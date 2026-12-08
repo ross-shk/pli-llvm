@@ -53,7 +53,7 @@ jobs:
             {"os":"windows-11-arm","plat":"windows-arm64"}
           ]}'
           if [ "$PLATFORM" = "all" ]; then
-            value=$all
+            value=$(printf '%s' "$all" | jq -c '.')
           else
             value=$(printf '%s' "$all" | jq -c --arg p "$PLATFORM" \
               '{include:[.include[]|select(.plat==$p)]}')

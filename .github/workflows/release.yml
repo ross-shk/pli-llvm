@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm, ubuntu-24.04-riscv]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
         include:
           - os: ubuntu-latest
             asset: pli-linux-x86_64
@@ -48,12 +48,6 @@ jobs:
           - os: windows-11-arm
             asset: pli-windows-arm64
             platdir: windows-arm64
-          # ubuntu-24.04-riscv: RISE native RISC-V64 runner (needs the RISE
-          # GitHub App installed on the repo). apt.llvm.org has no riscv64
-          # packages, so the Linux step below branches on uname -m.
-          - os: ubuntu-24.04-riscv
-            asset: pli-linux-riscv64
-            platdir: linux-riscv64
     runs-on: ${{ matrix.os }}
 
     steps:
