@@ -1,0 +1,67 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* N-queens backtracking adapted from the Rosetta Code PL/I example. */
+ nqueens: procedure options(main);
+   declare board(6) fixed bin(31);
+   declare count fixed bin(31);
+
+   /* Check both the trivial board and two nontrivial
+      solution counts. */
+   count = 0;
+   call solve(1);
+   if count ^= 1 then do;
+     put skip list('FAIL nqueens: N=1', count);
+     stop;
+   end;
+
+   count = 0;
+   call solve(4);
+   if count ^= 2 then do;
+     put skip list('FAIL nqueens: N=4', count);
+     stop;
+   end;
+
+   count = 0;
+   call solve(6);
+   if count ^= 4 then do;
+     put skip list('FAIL nqueens: N=6', count);
+     stop;
+   end;
+
+   put skip list('PASS nqueens');
+
+   valid: procedure(row) returns(fixed bin(31));
+     declare row fixed bin(31);
+     declare i fixed bin(31);
+
+     /* Reject shared columns and diagonals in the preceding rows. */
+     do i = 1 to row - 1;
+       if board(i) = board(row) then return(0);
+       if abs(board(i) - board(row)) = row - i then return(0);
+     end;
+     return(1);
+   end valid;
+
+   solve: procedure(size);
+     declare size fixed bin(31);
+     declare k fixed bin(31);
+
+     /* Advance and backtrack without leaving the
+        iterative DO groups. */
+     k = 1;
+     board(k) = 0;
+     do while(k > 0);
+       board(k) = board(k) + 1;
+       do while(board(k) <= size & ^valid(k));
+         board(k) = board(k) + 1;
+       end;
+       if board(k) <= size then do;
+         if k = size then count = count + 1;
+         else do;
+           k = k + 1;
+           board(k) = 0;
+         end;
+       end;
+       else k = k - 1;
+     end;
+   end solve;
+ end nqueens;

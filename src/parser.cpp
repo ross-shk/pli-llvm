@@ -3213,13 +3213,15 @@ void Parser::parseDeclTail(DeclItem& item) {
         }
         continue;
       }
-      if (w == "BUILTIN" || w == "SECONDARY") {
-        // BUILTIN is not a Subset-G attribute; SECONDARY is listed in TR
-        // 25.084 rule (15), but IBM Enterprise PL/I defines no such data
-        // attribute. Both cases are diagnosed with the attribute rule number.
-        std::string why = w == "SECONDARY" ? "attribute SECONDARY is not supported"
-                                           : "attribute BUILTIN is not a Subset-G attribute";
-        d_.error(cur().loc, why, "(15)");
+      if (w == "BUILTIN") {
+        // BUILTIN explicitly associates this name with the built-in function.
+        advance();
+        continue;
+      }
+      if (w == "SECONDARY") {
+        // SECONDARY is listed in TR 25.084 rule (15), but IBM Enterprise PL/I
+        // defines no such data attribute.
+        d_.error(cur().loc, "attribute SECONDARY is not supported", "(15)");
         advance();
         if (at(Tok::LParen)) {
           int d = 0;

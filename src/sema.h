@@ -320,7 +320,7 @@ private:
   // scale and length are wildcards; only the type kind matters.
   static bool matchWhenType(const Type& arg, const Type& when);
   // A SUM/PROD/ANY/ALL call over an array expression awaiting expansion in
-  // direct assignment (rule (123)); anything left at processProc end was
+  // an assignment or RETURN (rule (123)); anything left at processProc end was
   // never expanded and is diagnosed there.
   struct PendingReduce {
     Expr* call = nullptr;
@@ -357,15 +357,16 @@ private:
   // Drop a consumed or diagnosed reduction from the pending list.
   void dropPendingReduce(Expr* call);
   // Validate a reduction argument as an element-wise expression: every whole
-  // reference outside calls has an identical static plain-storage shape
-  // (set in shapeOut). Silent: false simply keeps the existing diagnostic.
-  bool reduceArgShapeOk(Expr* e, Type& shape);
-  // Expand pending reductions in an assignment value into a static temp per
-  // call, then check the statement as a Group of the fills plus the original
-  // (whose calls now take the bare temps). Returns true when expanded.
+  // reference outside calls has a compatible addressable shape (set in
+  // shapeOut). shapeRef optionally returns its first whole-array reference.
+  // Silent: false simply keeps the existing diagnostic.
+  bool reduceArgShapeOk(Expr* e, Type& shape, Expr** shapeRef = nullptr);
+  // Expand pending reductions in an assignment or RETURN value into an array
+  // temp per call, then check the statement as a Group of the fills plus the
+  // original (whose calls now take the bare temps). Returns true when expanded.
   bool expandReductionTemps(Stmt* s, Scope* sc, Proc* p);
   // Backstop (rule (123)): reductions over array expressions only expand in
-  // direct assignment; diagnose anything left pending for this procedure.
+  // assignment and RETURN; diagnose anything left pending for this procedure.
   void drainPendingReduces(Proc* p);
   // By-value C entries (rule (34)): a POINTER parameter takes a pointer
   // argument, structure parameters stay diagnosed, and anything else rides
@@ -394,9 +395,9 @@ private:
   // Check an iterative DO group (rule 71): resolve the control variable,
   // type the bounds, then check the body with loop bookkeeping.
   void checkDoIter(Stmt* s, Scope* sc, Proc* p);
-  // Plain whole-array storage a DO desugar can address (rule 86): a variable
-  // with its own storage (static or dynamic bounds); parameters, DEFINED
-  // overlays, BASED storage, and dynamic members are excluded.
+  // Whole-array storage a DO desugar can address (rule 86): a variable or
+  // by-reference parameter (static or dynamic bounds); DEFINED overlays,
+  // BASED storage, and dynamic members are excluded.
   bool wholeArrayStorageOk(Expr* e);
   // True when an expression tree contains a whole-array reference that
   // element-wise rewriting would expand (references under a Call keep their

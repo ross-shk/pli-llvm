@@ -1,0 +1,108 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Binary tree operations adapted from the TeamPLI PL/I example. */
+ binary_tree: procedure options(main);
+   declare 1 node based,
+     2 key fixed bin(31),
+     2 left_ptr pointer,
+     2 right_ptr pointer;
+   declare root pointer;
+   declare null builtin;
+   declare duplicates fixed bin(31) initial(0);
+   declare visit_count fixed bin(31) initial(0);
+   declare visit_sum fixed bin(31) initial(0);
+   declare order_code fixed bin(31) initial(0);
+   declare i fixed bin(31);
+
+   /* Build a tree whose inorder traversal has a known sequence. */
+   root = null();
+   call insert_node(root, 4);
+   call insert_node(root, 2);
+   call insert_node(root, 6);
+   call insert_node(root, 1);
+   call insert_node(root, 3);
+   call insert_node(root, 5);
+   call insert_node(root, 7);
+   call insert_node(root, 3);
+   if duplicates ^= 1 then do;
+     put skip list('FAIL binary_tree: duplicates', duplicates);
+     stop;
+   end;
+
+   /* Recursive lookup finds every key and rejects absent neighbors. */
+   do i = 1 to 7;
+     if contains(root, i) = 0 then do;
+       put skip list('FAIL binary_tree: missing key', i);
+       stop;
+     end;
+   end;
+   if contains(root, 0) ^= 0 | contains(root, 8) ^= 0 then do;
+     put skip list('FAIL binary_tree: absent key');
+     stop;
+   end;
+
+   /* Inorder traversal checks order, membership count,
+      and node values. */
+   call visit(root);
+   if visit_count ^= 7 | visit_sum ^= 28 |
+       order_code ^= 1234567 then do;
+     put skip list('FAIL binary_tree: traversal',
+       visit_count, visit_sum, order_code);
+     stop;
+   end;
+
+   call free_nodes(root);
+   put skip list('PASS binary_tree');
+
+   insert_node: procedure(in_ptr, in_key) recursive;
+     declare in_ptr pointer;
+     declare in_key fixed bin(31);
+
+     /* Pointer parameters let the first insertion replace
+        a null link. */
+     if in_ptr = null() then do;
+       allocate node set(in_ptr);
+       in_ptr->node.key = in_key;
+       in_ptr->node.left_ptr = null();
+       in_ptr->node.right_ptr = null();
+     end;
+     else if in_key = in_ptr->node.key then
+       duplicates = duplicates + 1;
+     else if in_key < in_ptr->node.key then
+       call insert_node(in_ptr->node.left_ptr, in_key);
+     else
+       call insert_node(in_ptr->node.right_ptr, in_key);
+   end insert_node;
+
+   contains: procedure(in_ptr, in_key) returns(fixed bin(31)) recursive;
+     declare in_ptr pointer;
+     declare in_key fixed bin(31);
+
+     if in_ptr = null() then return(0);
+     if in_key = in_ptr->node.key then return(1);
+     if in_key < in_ptr->node.key then
+       return(contains(in_ptr->node.left_ptr, in_key));
+     return(contains(in_ptr->node.right_ptr, in_key));
+   end contains;
+
+   visit: procedure(in_ptr) recursive;
+     declare in_ptr pointer;
+
+     if in_ptr ^= null() then do;
+       call visit(in_ptr->node.left_ptr);
+       visit_count = visit_count + 1;
+       visit_sum = visit_sum + in_ptr->node.key;
+       order_code = order_code * 10 + in_ptr->node.key;
+       call visit(in_ptr->node.right_ptr);
+     end;
+   end visit;
+
+   free_nodes: procedure(in_ptr) recursive;
+     declare in_ptr pointer;
+
+     if in_ptr ^= null() then do;
+       call free_nodes(in_ptr->node.left_ptr);
+       call free_nodes(in_ptr->node.right_ptr);
+       free in_ptr->node;
+     end;
+   end free_nodes;
+ end binary_tree;

@@ -10257,9 +10257,37 @@ void IRGen::emitClose(HStmt* s) {
   b_.CreateCall(runtimeFn("pli_file_close"), {fileSlotValue(s->fileSym)});
 }
 
+llvm::Value* IRGen::emitCondition(HExpr* e) {
+  if (e->kind == HExpr::Unary && e->op == Tok::Not && e->ty.isBit() && e->ty.len == 1)
+    return b_.CreateNot(emitCondition(e->a.get()), "cond.not");
+  if (e->kind == HExpr::Binary && (e->op == Tok::Amp || e->op == Tok::Bar) && e->ty.isBit() &&
+      e->ty.len == 1) {
+    // A scalar condition branches around the right operand when the left one
+    // decides the result; wider BIT strings remain eager bitwise operations.
+    std::string id = std::to_string(n_++);
+    llvm::BasicBlock* rhsL = llvm::BasicBlock::Create(ctx_, "cond.rhs." + id, curFn_);
+    llvm::BasicBlock* endL = llvm::BasicBlock::Create(ctx_, "cond.end." + id, curFn_);
+    llvm::Value* lhs = emitCondition(e->a.get());
+    llvm::BasicBlock* lhsL = b_.GetInsertBlock();
+    if (e->op == Tok::Amp)
+      b_.CreateCondBr(lhs, rhsL, endL);
+    else
+      b_.CreateCondBr(lhs, endL, rhsL);
+    startBlock(rhsL);
+    llvm::Value* rhs = emitCondition(e->b.get());
+    llvm::BasicBlock* rhsEndL = b_.GetInsertBlock();
+    b_.CreateBr(endL);
+    startBlock(endL);
+    llvm::PHINode* result = b_.CreatePHI(b_.getInt1Ty(), 2, "cond");
+    result->addIncoming(b_.getInt1(e->op == Tok::Bar), lhsL);
+    result->addIncoming(rhs, rhsEndL);
+    return result;
+  }
+  return toI1(emitExpr(e), e->loc);
+}
+
 void IRGen::emitIf(HStmt* s) {
-  Val c = emitExpr(s->cond.get());
-  llvm::Value* cond = toI1(c, s->loc);
+  llvm::Value* cond = emitCondition(s->cond.get());
   std::string id = std::to_string(n_++);
   llvm::BasicBlock* thenL = llvm::BasicBlock::Create(ctx_, "if.then." + id, curFn_);
   llvm::BasicBlock* endL = llvm::BasicBlock::Create(ctx_, "if.end." + id, curFn_);
@@ -10510,16 +10538,16 @@ void IRGen::emitDoWhile(HStmt* s) {
     loopStack_.pop_back();
     branch(condL);
     startBlock(condL);
-    Val c = emitExpr(s->cond.get());
-    b_.CreateCondBr(toI1(c, s->loc), endL, bodyL);
+    llvm::Value* c = emitCondition(s->cond.get());
+    b_.CreateCondBr(c, endL, bodyL);
     startBlock(endL);
     unhoist();
     return;
   }
   branch(condL);
   startBlock(condL);
-  Val c = emitExpr(s->cond.get());
-  b_.CreateCondBr(toI1(c, s->loc), bodyL, endL);
+  llvm::Value* c = emitCondition(s->cond.get());
+  b_.CreateCondBr(c, bodyL, endL);
   startBlock(bodyL);
   loopStack_.push_back({s->labels, endL, condL});
   for (const auto& l : s->labels) {
@@ -10683,8 +10711,8 @@ void IRGen::emitDoIter(HStmt* s) {
   }
 
   if (s->cond) { // WHILE clause
-    Val w = emitExpr(s->cond.get());
-    b_.CreateCondBr(toI1(w, s->loc), bodyL, endL);
+    llvm::Value* w = emitCondition(s->cond.get());
+    b_.CreateCondBr(w, bodyL, endL);
   } else {
     branch(bodyL);
   }
@@ -12280,11 +12308,11 @@ llvm::Value* IRGen::argAddr(HExpr* a, const Type& pty, llvm::Type** dummyTy) {
                 a->sym->ty.prec == pty.prec && a->sym->ty.varying == pty.varying;
   // P4.1: a member leaf with identical layout rides by reference too — same
   // type, aligned, addressable — skipping the dummy copy (rules (34),(38)).
-  // Locator-qualified, DEFINED-overlay and struct leaves keep the old paths.
+  // DEFINED-overlay and struct leaves keep the old paths.
   bool memberDirect = !pty.isStruct() && !(pty.isChar() && pty.starLen) &&
                       a->kind == HExpr::VarRef && a->sym && a->sym->kind != Symbol::ProcName &&
-                      !a->memberPath.empty() && !a->locPtr && !a->sym->definedBase &&
-                      a->ty == pty && !packedMemberPath(a->sym->ty, a->memberPath);
+                      !a->memberPath.empty() && !a->sym->definedBase && a->ty == pty &&
+                      !packedMemberPath(a->sym->ty, a->memberPath);
   // P4.1 for a fixed array element (rule 4, A8): `CALL w(a(i))` passes the
   // element itself when its storage is directly addressable and its layout
   // matches the dummy exactly. Packed members, DEFINED overlays, CONTROLLED
@@ -12374,7 +12402,8 @@ llvm::Value* IRGen::argAddr(HExpr* a, const Type& pty, llvm::Type** dummyTy) {
   if (direct)
     return addressOf(a->sym);
   if (memberDirect)
-    return memberAddr(a->sym, a->memberPath, a->loc);
+    return a->locPtr ? locatorMemberAddr(a->sym, a->memberPath, emitExpr(a->locPtr.get()).reg)
+                     : memberAddr(a->sym, a->memberPath, a->loc);
   if (elemDirect) {
     llvm::Value* elem =
         arrayElementAddr(a->sym->ty, addressOf(a->sym), a->args, a->loc,
@@ -17519,9 +17548,19 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
   }
   if (e->name == "UPPERCASE") {
     Val s = emitExpr(e->args[0].get());
-    Val dst = charTemp(e->ty.len);
+    Val dst;
+    if (e->args[0]->ty.starLen) {
+      // An adjustable argument determines both the result capacity and length.
+      llvm::Value* cap = b_.CreateSelect(b_.CreateICmpEQ(s.len, i64(0), "uc.zero"), i64(1),
+                                         s.len, "uc.cap");
+      dst.ty = e->ty;
+      dst.ptr = b_.CreateAlloca(b_.getInt8Ty(), cap, "uc.buf");
+      dst.len = s.len;
+    } else {
+      dst = charTemp(e->ty.len);
+    }
     emitUppercase(dst.ptr, dst.len, s.ptr, s.len);
-    dst.len = i64(e->ty.len);
+    dst.len = e->args[0]->ty.starLen ? s.len : i64(e->ty.len);
     result = dst;
     return true;
   }

@@ -1234,7 +1234,7 @@ void Sema::processProc(Proc* p) {
     checkStmt(s.get(), sc, p);
   }
   curEntry_ = nullptr;
-  // Reductions over array expressions only expand in direct assignment;
+  // Reductions over array expressions only expand in assignment or RETURN;
   // anything left pending was never expanded and stays diagnosed (123).
   drainPendingReduces(p);
 }
@@ -3916,7 +3916,7 @@ int Sema::resolveFileCondKey(Stmt* s, Scope* sc) {
 }
 
 // Whole-array expressions (rules 86, 127; QR2.1): storage a DO desugar can
-// address — a variable with its own storage. Parameters (hidden extents),
+// address — a variable or by-reference parameter with addressable storage.
 // DEFINED overlays, BASED storage, and dynamic structure members stay
 // diagnosed in this stage. A CONTROLLED dynamic array (rules (13),(89))
 // also stays out: its live bound is per-generation in the runtime stack.
@@ -3924,7 +3924,7 @@ bool Sema::wholeArrayStorageOk(Expr* e) {
   Symbol* s = e->sym;
   if (!s)
     return false;
-  if (s->kind != Symbol::Var)
+  if (s->kind != Symbol::Var && s->kind != Symbol::Param)
     return false;
   if (s->definedBase)
     return false;
@@ -3970,6 +3970,21 @@ bool Sema::valueHasWholeArrayRef(Expr* e, bool underCall) {
   return false;
 }
 
+// Compare logical array shapes without treating runtime-bound placeholders or
+// caller-extent provenance as part of the shape.
+static bool sameRuntimeShape(const Type& a, const Type& b) {
+  if (a.dims.size() != b.dims.size())
+    return false;
+  for (size_t k = 0; k < a.dims.size(); ++k) {
+    const Dim& da = a.dims[k];
+    const Dim& db = b.dims[k];
+    if (da.dyn != db.dyn || da.lbDyn != db.lbDyn || (!da.dyn && da.ub != db.ub) ||
+        (!da.lbDyn && da.lb != db.lb))
+      return false;
+  }
+  return true;
+}
+
 // Rewrite whole-array VarRef uses to subscript calls over the index names.
 // References under a Call keep their whole form (served reductions and
 // array-parameter calls consume whole arrays); a nested cross-section value
@@ -3982,17 +3997,16 @@ bool Sema::rewriteWholeArrayRefs(ExprP& e, const std::vector<std::string>& idx, 
   if (e->kind == Expr::VarRef && e->ty.isArray()) {
     if (underCall)
       return true;
-    // Only the shape (bounds per axis) must match: element types convert on
-    // the per-element store, as in a scalar assignment. Bounds must match
-    // exactly since every side shares the target's indices.
-    if (e->ty.dims != shape.dims) {
+    // Logical shapes must match so every side can share the target's indices;
+    // element types convert on the per-element store, as in scalar assignment.
+    if (!sameRuntimeShape(e->ty, shape)) {
       d_.error(e->loc, "whole-array assignment requires identical array shapes in this stage",
                "(86)");
       return false;
     }
     if (!wholeArrayStorageOk(e.get())) {
       d_.error(e->loc,
-               "whole-array assignment of parameters, DEFINED overlays, BASED storage, or "
+               "whole-array assignment of DEFINED overlays, BASED storage, or "
                "dynamic members is not implemented in this stage",
                "(86)");
       return false;
@@ -4021,14 +4035,14 @@ bool Sema::rewriteWholeArrayRefs(ExprP& e, const std::vector<std::string>& idx, 
     for (auto& a : e->args)
       if (a->kind == Expr::Star)
         ++nStar;
-    if (nStar != idx.size() || e->ty.dims != shape.dims) {
+    if (nStar != idx.size() || !sameRuntimeShape(e->ty, shape)) {
       d_.error(e->loc, "whole-array assignment requires identical array shapes in this stage",
                "(86)");
       return false;
     }
     if (!wholeArrayStorageOk(e.get())) {
       d_.error(e->loc,
-               "whole-array assignment of parameters, DEFINED overlays, BASED storage, or "
+               "whole-array assignment of DEFINED overlays, BASED storage, or "
                "dynamic members is not implemented in this stage",
                "(86)");
       return false;
@@ -4100,7 +4114,7 @@ bool Sema::expandWholeArrayAssign(Stmt* s, Scope* sc, Proc* p) {
   // Dynamic non-first axes are now supported (rule 13) via live LBOUND/HBOUND.
   if (!wholeArrayStorageOk(t)) {
     d_.error(s->loc,
-             "whole-array assignment of parameters, DEFINED overlays, BASED storage, or dynamic "
+             "whole-array assignment of DEFINED overlays, BASED storage, or dynamic "
              "members is not implemented in this stage",
              "(86)");
     return false;
@@ -4746,7 +4760,7 @@ void Sema::checkStmt(Stmt* s, Scope* sc, Proc* p) {
     }
     checkValueTarget(s->target.get()); // VALUE constants cannot receive values (ADR-108)
     // Reductions over array expressions (rule (123); QR2.1): expand pending
-    // SUM/PROD/ANY/ALL calls in the value into static temps first, so the
+    // SUM/PROD/ANY/ALL calls in the value into array temps first, so the
     // whole-array path below sees bare reductions.
     if (s->target->kind == Expr::VarRef && expandReductionTemps(s, sc, p))
       break;
@@ -5139,6 +5153,8 @@ void Sema::checkStmt(Stmt* s, Scope* sc, Proc* p) {
         break;
       }
       typeExpr(s->value.get(), sc, p);
+      if (expandReductionTemps(s, sc, p))
+        break;
       if (!s->value->ty.isVoid())
         checkAssignable(rty, s->value->ty, s->loc, "RETURN value");
     } else {
@@ -7304,10 +7320,13 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
   }
 }
 // Validate a reduction argument as an element-wise expression (rule (123)):
-// every whole reference outside calls resolves to an identical static
-// plain-storage shape (set in shapeOut). Silent: false simply keeps the
-// existing diagnostic at the caller.
-bool Sema::reduceArgShapeOk(Expr* e, Type& shape) {
+// every whole reference outside calls resolves to a compatible addressable
+// shape (set in shapeOut). Silent: false simply keeps the existing diagnostic
+// at the caller. Dynamic shapes require plain arrays so their live bounds can
+// be copied to the temporary; shapeRef returns the first such source.
+bool Sema::reduceArgShapeOk(Expr* e, Type& shape, Expr** shapeRef) {
+  if (shapeRef)
+    *shapeRef = nullptr;
   std::vector<Expr*> refs;
   std::function<bool(Expr*, bool)> walk = [&](Expr* x, bool underCall) -> bool {
     if (!x || x->ty.isVoid())
@@ -7345,17 +7364,17 @@ bool Sema::reduceArgShapeOk(Expr* e, Type& shape) {
   };
   if (!walk(e, false) || refs.empty())
     return false;
-  // Shapes must match per axis (bounds included — every side shares the
-  // target's indices); element types convert per element and may differ.
+  // Runtime bounds must be represented on the same axes. Placeholder bounds
+  // and caller-extent provenance do not distinguish otherwise equal shapes.
   shape = refs[0]->ty;
   for (Expr* r : refs)
-    if (r->ty.dims != shape.dims)
+    if (!sameRuntimeShape(r->ty, shape))
       return false;
-  if (shape.isDynamic())
-    return false;
   for (Expr* r : refs)
-    if (!wholeArrayStorageOk(r))
+    if (!wholeArrayStorageOk(r) || (shape.isDynamic() && r->kind != Expr::VarRef))
       return false;
+  if (shapeRef)
+    *shapeRef = refs[0];
   return true;
 }
 
@@ -7366,11 +7385,10 @@ void Sema::dropPendingReduce(Expr* call) {
                         pendingReduces_.end());
 }
 
-// Expand pending reductions in an assignment value: one static temp per
-// call holding the expression values, then the original with bare-temp
-// arguments. The statement becomes a Group of the fills plus the original
-// and is re-checked as one (each fill desugars through the whole-array
-// path). Returns true when expanded.
+// Expand pending reductions in an assignment or RETURN value: one array temp
+// per call holds the expression values, then the original uses bare-temp
+// arguments. The statement becomes a Group of the fills plus the original and
+// is re-checked as one (each fill desugars through the whole-array path).
 bool Sema::expandReductionTemps(Stmt* s, Scope* sc, Proc* p) {
   std::vector<Expr*> found;
   std::function<void(Expr*)> scan = [&](Expr* e) {
@@ -7407,8 +7425,10 @@ bool Sema::expandReductionTemps(Stmt* s, Scope* sc, Proc* p) {
   for (Expr* call : found) {
     Expr* arg = call->args[0].get();
     Type shape;
-    if (!reduceArgShapeOk(arg, shape)) {
-      d_.error(call->loc, "SUM over an array expression is not implemented in this stage", "(123)");
+    Expr* shapeRef = nullptr;
+    if (!reduceArgShapeOk(arg, shape, &shapeRef)) {
+      d_.error(call->loc,
+               call->name + " over an array expression is not implemented in this stage", "(123)");
       dropPendingReduce(call);
       continue;
     }
@@ -7423,6 +7443,49 @@ bool Sema::expandReductionTemps(Stmt* s, Scope* sc, Proc* p) {
     Symbol* ts = declare(sc, base, tty, call->loc, Symbol::Var, false);
     ts->owner = p;
     p->localSyms.push_back(ts);
+    if (shape.isDynamic()) {
+      // A compiler-generated declaration owns live bound expressions, which
+      // HIR lowers into the temporary's dope vector before any statements run.
+      auto decl = std::make_unique<Stmt>();
+      decl->kind = Stmt::Declare;
+      decl->loc = call->loc;
+      DeclItem item;
+      item.name = base;
+      item.ty = tty;
+      item.loc = call->loc;
+      item.sym = ts;
+      item.dynBounds.resize(shape.dims.size());
+      item.dynLbBounds.resize(shape.dims.size());
+      for (size_t k = 0; k < shape.dims.size(); ++k) {
+        for (bool upper : {false, true}) {
+          const Dim& dim = shape.dims[k];
+          if (upper ? !dim.dyn : !dim.lbDyn)
+            continue;
+          auto bound = std::make_unique<Expr>();
+          bound->kind = Expr::Call;
+          bound->name = upper ? "HBOUND" : "LBOUND";
+          bound->loc = call->loc;
+          auto ref = std::make_unique<Expr>();
+          ref->kind = Expr::VarRef;
+          ref->name = shapeRef->name;
+          ref->path = shapeRef->path;
+          ref->loc = shapeRef->loc;
+          bound->args.push_back(std::move(ref));
+          auto axis = std::make_unique<Expr>();
+          axis->kind = Expr::IntLit;
+          axis->ival = (long long)k + 1;
+          axis->loc = call->loc;
+          bound->args.push_back(std::move(axis));
+          typeExpr(bound.get(), sc, p);
+          if (upper)
+            item.dynBounds[k] = std::move(bound);
+          else
+            item.dynLbBounds[k] = std::move(bound);
+        }
+      }
+      decl->decls.push_back(std::move(item));
+      fills.push_back(std::move(decl));
+    }
     auto fill = std::make_unique<Stmt>();
     fill->kind = Stmt::Assign;
     fill->loc = call->loc;
@@ -7440,10 +7503,9 @@ bool Sema::expandReductionTemps(Stmt* s, Scope* sc, Proc* p) {
     dropPendingReduce(call);
     fills.push_back(std::move(fill));
   }
-  // The statement becomes a Group of the fills plus the original assignment
-  // (Assign fields only — every other field is default on an Assign node).
+  // The statement becomes a Group of the fills plus the original statement.
   auto inner = std::make_unique<Stmt>();
-  inner->kind = Stmt::Assign;
+  inner->kind = s->kind;
   inner->loc = s->loc;
   inner->labels = std::move(s->labels);
   inner->target = std::move(s->target);
@@ -7475,7 +7537,7 @@ bool Sema::expandReductionTemps(Stmt* s, Scope* sc, Proc* p) {
 }
 
 // Backstop (rule (123)): reductions over array expressions only expand in
-// direct assignment; diagnose anything left pending for this procedure.
+// assignment and RETURN; diagnose anything left pending for this procedure.
 void Sema::drainPendingReduces(Proc* p) {
   for (auto& pr : pendingReduces_)
     if (pr.owner == p)
@@ -9088,9 +9150,9 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
       }
       return true;
     }
-    // An element-wise expression over whole arrays of one static shape
-    // (rule (123); QR2.1): validated here, expanded to a static temp in
-    // direct assignment, diagnosed at the backstop anywhere else.
+    // An element-wise expression over whole arrays of one matching shape
+    // (rule (123); QR2.1): validated here, expanded to an array temp in
+    // assignment or RETURN, diagnosed at the backstop anywhere else.
     Type shape;
     if (reduceArgShapeOk(a, shape)) {
       if (isBitReduce && !a->ty.isBit()) {

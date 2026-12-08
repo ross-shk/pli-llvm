@@ -1,0 +1,61 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Soundex conversion adapted from the Rosetta Code PL/I example. */
+ soundex_test: procedure options(main);
+
+   /* Known examples cover case conversion, repeated codes,
+      and padding. */
+   if soundex('robert') ^= 'R163' then do;
+     put skip list('FAIL soundex: robert', soundex('robert'));
+     stop;
+   end;
+   if soundex('Rupert') ^= 'R163' then do;
+     put skip list('FAIL soundex: Rupert', soundex('Rupert'));
+     stop;
+   end;
+   if soundex('Tymczak') ^= 'T522' then do;
+     put skip list('FAIL soundex: Tymczak', soundex('Tymczak'));
+     stop;
+   end;
+   if soundex('Pfister') ^= 'P236' then do;
+     put skip list('FAIL soundex: Pfister', soundex('Pfister'));
+     stop;
+   end;
+   if soundex('A') ^= 'A000' then do;
+     put skip list('FAIL soundex: A', soundex('A'));
+     stop;
+   end;
+
+   put skip list('PASS soundex');
+
+   soundex: procedure(pword) returns(char(4));
+     declare pword character(*) varying;
+     declare word character(32);
+     declare value character(4);
+     declare alphabet character(26) static
+       initial('AEIOUHWYBFPVCGJKQSXZDTLMNR');
+     declare replacement character(26) static
+       initial('00000000111122222222334556');
+     declare (prev_code, curr_code) character(1);
+     declare (i, out_pos) fixed bin(31);
+
+     /* Translate letters to groups while retaining the first letter. */
+     word = uppercase(pword);
+     value = '0000';
+     substr(value, 1, 1) = substr(word, 1, 1);
+     word = translate(word, replacement, alphabet);
+     prev_code = substr(word, 1, 1);
+     out_pos = 1;
+
+     /* Append at most three nonrepeated, nonzero character codes. */
+     do i = 2 to length(pword);
+       curr_code = substr(word, i, 1);
+       if curr_code ^= prev_code & curr_code ^= '0' & out_pos < 4 then
+         do;
+           out_pos = out_pos + 1;
+           substr(value, out_pos, 1) = curr_code;
+         end;
+       prev_code = curr_code;
+     end;
+     return(value);
+   end soundex;
+ end soundex_test;

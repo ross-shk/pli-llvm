@@ -1,0 +1,27 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ condition_short_circuit: procedure options(main);
+   declare calls fixed bin(31) initial(0);
+
+   /* NOT must preserve short-circuiting of the enclosed logical
+      expression. */
+   if ^('0'b & touch()) then;
+   else do;
+     put skip list('FAIL condition short circuit: AND result');
+     stop;
+   end;
+   if ^('1'b | touch()) then do;
+     put skip list('FAIL condition short circuit: OR result');
+     stop;
+   end;
+   if calls ^= 0 then do;
+     put skip list('FAIL condition short circuit: calls', calls);
+     stop;
+   end;
+
+   put skip list('PASS condition_short_circuit');
+
+   touch: procedure returns(bit(1));
+     calls = calls + 1;
+     return('1'b);
+   end touch;
+ end condition_short_circuit;

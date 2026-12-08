@@ -1,0 +1,60 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Vector operations adapted from the Rosetta Code PL/I example. */
+ vector_products: procedure options(main);
+   declare a(3) fixed bin(31) initial(3, 4, 5);
+   declare b(3) fixed bin(31) initial(4, 3, 5);
+   declare c(3) fixed bin(31) initial(-5, -12, -13);
+   declare e(3) fixed bin(31);
+   declare dot fixed bin(31);
+   declare triple fixed bin(31);
+
+   /* Exercise scalar returns and array output parameters together. */
+   dot = dot_product(a, b);
+   call cross_product(a, b, e);
+   if dot ^= 49 | e(1) ^= 5 | e(2) ^= 5 | e(3) ^= -7 then do;
+     put skip list('FAIL vector products: dot/cross', dot, e);
+     stop;
+   end;
+
+   /* Nested calls use a local array whose bound comes from
+      an argument. */
+   triple = scalar_triple_product(a, b, c);
+   call vector_triple_product(a, b, c, e);
+   if triple ^= 6 then do;
+     put skip list('FAIL vector products: scalar triple', triple);
+     stop;
+   end;
+   if e(1) ^= -267 | e(2) ^= 204 | e(3) ^= -3 then do;
+     put skip list('FAIL vector products: vector triple', e);
+     stop;
+   end;
+
+   put skip list('PASS vector_products');
+
+   dot_product: procedure(a, b) returns(fixed bin(31));
+     declare (a, b)(*) fixed bin(31);
+     return(sum(a * b));
+   end dot_product;
+
+   cross_product: procedure(a, b, c);
+     declare (a, b, c)(*) fixed bin(31);
+     c(1) = a(2) * b(3) - a(3) * b(2);
+     c(2) = a(3) * b(1) - a(1) * b(3);
+     c(3) = a(1) * b(2) - a(2) * b(1);
+   end cross_product;
+
+   scalar_triple_product: procedure(a, b, c)
+       returns(fixed bin(31));
+     declare (a, b, c)(*) fixed bin(31);
+     declare t(hbound(a, 1)) fixed bin(31);
+     call cross_product(b, c, t);
+     return(dot_product(a, t));
+   end scalar_triple_product;
+
+   vector_triple_product: procedure(a, b, c, e);
+     declare (a, b, c, e)(*) fixed bin(31);
+     declare t(hbound(a, 1)) fixed bin(31);
+     call cross_product(b, c, t);
+     call cross_product(a, t, e);
+   end vector_triple_product;
+ end vector_products;

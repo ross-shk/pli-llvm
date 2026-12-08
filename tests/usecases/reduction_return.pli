@@ -1,0 +1,31 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ reduction_return: procedure options(main);
+   declare a(3) fixed bin(31) initial(1, 2, 3);
+
+   /* Static and runtime-shaped expressions both reduce in RETURN. */
+   if static_square_sum() ^= 14 then do;
+     put skip list('FAIL reduction return: static');
+     stop;
+   end;
+   if mixed_sum(a) ^= 12 then do;
+     put skip list('FAIL reduction return: dynamic');
+     stop;
+   end;
+
+   put skip list('PASS reduction_return');
+
+   static_square_sum: procedure returns(fixed bin(31));
+     declare x(3) fixed bin(31) initial(1, 2, 3);
+     return(sum(x * x));
+   end static_square_sum;
+
+   mixed_sum: procedure(a) returns(fixed bin(31));
+     declare a(*) fixed bin(31);
+     declare b(hbound(a, 1)) fixed bin(31);
+     declare i fixed bin(31);
+     do i = 1 to hbound(a, 1);
+       b(i) = i;
+     end;
+     return(sum(a + b));
+   end mixed_sum;
+ end reduction_return;

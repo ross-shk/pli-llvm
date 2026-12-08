@@ -381,6 +381,18 @@ Collapse an array with reductions — `sum` and `prod` are the builtin `sum()`:
  put skip list(sum(a));    /* 1+2+...+100 */
 ```
 
+Reductions also accept array expressions in assignments and `return`. Fixed
+arrays, local runtime-sized arrays, and `(*)` parameters all use their live
+shape. A dot product needs no explicit loop:
+
+```pli
+ dot: procedure(a, b) returns(fixed bin(31));
+   dcl a(*) fixed bin(31);
+   dcl b(*) fixed bin(31);
+   return(sum(a * b));
+ end dot;
+```
+
 For `bit(1)` masks there are `any` and `all` (like Python's `any()` / `all()`).
 
 **Not yet**
@@ -483,6 +495,16 @@ Exactly what you expect:
    put skip list('C');
  else 
    put skip list('needs work');
+```
+
+For `bit(1)` conditions, `&` and `|` short-circuit. `&` skips its right
+operand when the left is false; `|` skips it when the left is true. This also
+applies under `^` (not) and in `do while`, `do until`, and iterative `while`
+clauses. A skipped function call has no side effects:
+
+```pli
+ if '0'b & validate(score) then
+   put skip list('not reached; validate was not called');
 ```
 
 ### DO loops
@@ -856,7 +878,7 @@ A `based(p)` structure has no storage of its own — it borrows it through point
 
 > **Go friends:** `based(p)` is like a struct accessed through a pointer, and `addr(x)` is `&x`.
 
-The locator can reach an array member too: `q -> view.items(i)` indexes `items` through `q`, even when `view` is declared `based(p)`. Store and load both follow the locator, so several pointers can address the same layout.
+The locator can reach an array member too: `q -> view.items(i)` indexes `items` through `q`, even when `view` is declared `based(p)`. Store and load both follow the locator, so several pointers can address the same layout. In a `byaddr` procedure, assigning through a locator-qualified member updates the caller's storage as expected.
 
 ### CONTROLLED: a stack of generations
 
@@ -1584,6 +1606,17 @@ Strings (think `str` methods):
  put skip list(trim('  hi  '));    /* 'hi'.strip() */
  put skip list(uppercase(email));  /* .upper() */
 ```
+
+`uppercase` uses the current length of adjustable character arguments,
+including varying strings. You can also declare a built-in explicitly:
+
+```pli
+ dcl uppercase builtin;
+ put skip list(uppercase(email));
+```
+
+The declaration reserves the name for the built-in; calls otherwise work as
+usual.
 
 Numbers and math (think `math` + `sum`):
 

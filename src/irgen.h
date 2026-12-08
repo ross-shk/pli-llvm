@@ -563,6 +563,9 @@ private:
   llvm::Value* hiddenAdjustArg(HExpr* a, const Type& ty, bool ctl, size_t axis);
 
   Val emitExpr(HExpr* e);
+  // Conditions evaluate scalar BIT conjunctions and disjunctions by branch so
+  // an operand is evaluated only when the left operand does not decide the result.
+  llvm::Value* emitCondition(HExpr* e);
   // Number of elements across all axes: the product of (ub - lb + 1) (rule (12)).
   long long arrayExtent(const Type& arr);
   // Address of one array element A(i,j,...) (rule 126), after a runtime bounds
