@@ -168,6 +168,7 @@ struct Scope {
   // DEFINE ALIAS types (extension, ADR-114): a separate namespace from
   // variables, so an alias never collides with a variable of any type.
   std::unordered_map<std::string, Type> aliases;
+  std::unordered_map<std::string, Type> ordinals; // DEFINE ORDINAL types (extension, ADR-404)
 };
 
 class Sema {
@@ -265,6 +266,7 @@ private:
   void checkValueTarget(Expr* t);
   // Extension (ADR-114): register a DEFINE ALIAS type in scope.
   void defineAlias(Scope* sc, const std::string& name, const Type& ty, SourceLoc loc);
+  void defineOrdinal(Scope* sc, Stmt* s, SourceLoc loc, Proc* p = nullptr);
   // Resolve and validate the FILE ( f ) stream option (rule 105) and the
   // OPEN/CLOSE FILE ( f ): `f` must be a declared FILE variable. Resolves
   // s->fileIdent to s->fileSym.

@@ -579,9 +579,18 @@ bool Sema::run(Program& prog, bool compileOnly) {
   resolvePackageExports();
   // Extension (ADR-114): file-scope DEFINE ALIAS registers in the root
   // scope before any procedure resolves TYPE references against it.
-  for (auto& d : prog.defines)
+  for (auto& d : prog.defines) {
     if (d && d->kind == Stmt::DefineAlias)
       defineAlias(rootScope_, d->name, d->aliasTy, d->loc);
+    if (d && d->kind == Stmt::DefineOrdinal)
+      defineOrdinal(rootScope_, d.get(), d->loc, nullptr);
+    if (d && d->kind == Stmt::DefineStructure) {
+      std::vector<StmtP> body;
+      body.push_back(std::move(d));
+      collectDecls(body, rootScope_, nullptr, true);
+      d = std::move(body[0]);
+    }
+  }
 
   for (auto& p : prog.procs) {
     if (p->isPackage)
@@ -951,6 +960,8 @@ private:
     case Stmt::Format:
     case Stmt::DefineAlias:
     case Stmt::DefineConstant:
+    case Stmt::DefineOrdinal:
+    case Stmt::DefineStructure:
     case Stmt::Revert:
     case Stmt::Leave:
     case Stmt::Iterate:
@@ -1143,6 +1154,16 @@ static const Type* lookupAlias(Scope* sc, const std::string& name) {
   for (Scope* s = sc; s; s = s->parent) {
     auto it = s->aliases.find(name);
     if (it != s->aliases.end())
+      return &it->second;
+  }
+  return nullptr;
+}
+
+// Extension (ADR-404): find a DEFINE ORDINAL type by lexical scope chain.
+static const Type* lookupOrdinal(Scope* sc, const std::string& name) {
+  for (Scope* s = sc; s; s = s->parent) {
+    auto it = s->ordinals.find(name);
+    if (it != s->ordinals.end())
       return &it->second;
   }
   return nullptr;
@@ -1568,6 +1589,12 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
       defineAlias(sc, s->name, s->aliasTy, s->loc);
       continue;
     }
+    if (s->kind == Stmt::DefineOrdinal) {
+      // DEFINE ORDINAL (extension, ADR-404): register the ordinal type and
+      // its member constants in this scope.
+      defineOrdinal(sc, s.get(), s->loc, p);
+      continue;
+    }
     if (s->kind == Stmt::DefineConstant) {
       // DEFINE CONSTANT (extension, ADR-205): a textual named constant that
       // rides the VALUE machinery (ADR-108) — ordinary storage initialized
@@ -1611,7 +1638,7 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
       }
       continue;
     }
-    if (s->kind == Stmt::Declare) {
+    if (s->kind == Stmt::Declare || s->kind == Stmt::DefineStructure) {
       // Build the level-numbered structure hierarchy (rule 11): a member item
       // belongs to the nearest preceding item with a strictly smaller level.
       // Indices below address s->decls directly (items[i] aliases s->decls[i]).
@@ -2041,9 +2068,15 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
         if (!item.typeRef.empty()) {
           // TYPE <alias> (extension, ADR-114): the element type comes from
           // the alias, dimensions (if any) from this declaration.
-          const Type* aty = lookupAlias(sc, item.typeRef);
+          const Type* aty = lookupOrdinal(sc, item.typeRef);
           if (!aty)
-            d_.error(item.loc, "unknown TYPE alias '" + item.typeRef + "' (ADR-114)", "");
+            aty = lookupAlias(sc, item.typeRef);
+          if (!aty) {
+            if (item.ordinalAttr)
+              d_.error(item.loc, "unknown ORDINAL type '" + item.typeRef + "' (ADR-404)", "");
+            else
+              d_.error(item.loc, "unknown TYPE alias '" + item.typeRef + "' (ADR-114)", "");
+          }
           else {
             Type t = *aty;
             t.dims = item.ty.dims;
@@ -2051,6 +2084,12 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
           }
         }
         item.dynMembers = std::move(dynMs);
+        if (s->kind == Stmt::DefineStructure) {
+          // DEFINE STRUCTURE (extension, ADR-405): the level-1 item names a
+          // typed structure; register it as an alias to the built struct type.
+          defineAlias(sc, item.name, item.ty, item.loc);
+          continue;
+        }
         // Copy sema-time dynamic member info to the Symbol for LIKE inheritance.
         // TEMPORARILY DISABLED due to crash
         // item.sym->semaDynMembers.reserve(item.dynMembers.size());
@@ -3195,6 +3234,13 @@ static bool structHasMemberInit(const std::vector<DeclItem*>& items,
 }
 
 bool Sema::checkAssignable(const Type& dst, const Type& src, SourceLoc loc, const char* what) {
+  if (dst.ordinal || src.ordinal) {
+    if (!(dst.ordinal && src.ordinal && dst.ordinalName == src.ordinalName)) {
+      d_.error(loc, std::string(what) + ": assignment requires the same ORDINAL type", "(86)");
+      return false;
+    }
+    return true;
+  }
   if (dst.isStruct() || src.isStruct()) {
     // Whole-structure assignment (rule 127): a copy between two structures of
     // identical shape (same members, recursively). Anything else — a shape
@@ -4376,6 +4422,8 @@ void Sema::checkStmt(Stmt* s, Scope* sc, Proc* p) {
   case Stmt::DefineAlias:
     break; // handled in collectDecls
   case Stmt::DefineConstant:
+  case Stmt::DefineOrdinal:
+  case Stmt::DefineStructure:
     break; // handled in collectDecls
   case Stmt::Assign: {
     typeExpr(s->value.get(), sc, p);
@@ -5877,6 +5925,143 @@ void Sema::defineAlias(Scope* sc, const std::string& name, const Type& ty, Sourc
     sc->aliases[name] = ty;
 }
 
+void Sema::defineOrdinal(Scope* sc, Stmt* st, SourceLoc loc, Proc* p) {
+  if (!st)
+    return;
+  if (sc->ordinals.count(st->name)) {
+    d_.error(loc, "'" + st->name + "' is already declared in this block (ADR-404)", "");
+    return;
+  }
+  if (st->ordinalMembers.empty()) {
+    d_.error(loc, "DEFINE ORDINAL requires at least one member (ADR-404)", "");
+    return;
+  }
+  // Evaluate member values (restricted integer constants).
+  std::vector<long long> vals;
+  vals.reserve(st->ordinalMembers.size());
+  bool anyNeg = false;
+  long long mn = 0, mx = 0;
+  bool firstVal = true;
+  for (size_t i = 0; i < st->ordinalMembers.size(); ++i) {
+    Expr* v = st->ordinalMemberValues[i].get();
+    long long value = 0;
+    if (v) {
+      // Accept integer literals and a leading unary sign.
+      if (v->kind == Expr::IntLit) {
+        value = v->ival;
+      } else if (v->kind == Expr::Unary && v->a &&
+                 (v->op == Tok::Minus || v->op == Tok::Plus)) {
+        if (v->a->kind != Expr::IntLit) {
+          d_.error(v->loc, "ordinal VALUE must be an integer constant (ADR-404)", "");
+          value = 0;
+        } else {
+          value = v->a->ival;
+          if (v->op == Tok::Minus)
+            value = -value;
+        }
+      } else {
+        d_.error(v->loc, "ordinal VALUE must be an integer constant (ADR-404)", "");
+      }
+    } else {
+      if (i == 0)
+        value = 0;
+      else
+        value = vals.back() + 1;
+    }
+    // strict increasing
+    if (!firstVal && !(value > vals.back())) {
+      d_.error(loc, "ordinal values must be strictly increasing (ADR-404)", "");
+    }
+    vals.push_back(value);
+    if (firstVal) {
+      mn = mx = value;
+      firstVal = false;
+    } else {
+      if (value < mn)
+        mn = value;
+      if (value > mx)
+        mx = value;
+    }
+    if (value < 0)
+      anyNeg = true;
+    // Store the (possibly synthesized) constant expression for codegen.
+    if (!st->ordinalMemberValues[i]) {
+      auto lit = std::make_unique<Expr>();
+      lit->kind = Expr::IntLit;
+      lit->loc = loc;
+      lit->ival = value;
+      lit->wideIval = pli_from_i64(value);
+      st->ordinalMemberValues[i] = std::move(lit);
+    }
+  }
+  // Duplicate member names.
+  std::set<std::string> seen;
+  for (const auto& m : st->ordinalMembers) {
+    if (!seen.insert(m).second)
+      d_.error(loc, "duplicate ordinal member '" + m + "' (ADR-404)", "");
+  }
+
+  bool unsignedType = st->ordinalUnsigned;
+  if (!st->ordinalSignedSpecified && !anyNeg)
+    unsignedType = true;
+  if (anyNeg)
+    unsignedType = false;
+
+  int prec = st->ordinalPrec;
+  if (prec <= 0) {
+    if (unsignedType) {
+      // bits to represent mx
+      int bits = 1;
+      unsigned long long v = (mx < 0) ? 0ULL : (unsigned long long)mx;
+      while (v > 0 && bits < 127) {
+        v >>= 1;
+        ++bits;
+      }
+      if (mx == 0)
+        bits = 1;
+      prec = bits;
+      if (prec < 1)
+        prec = 1;
+    } else {
+      long long a = mn < 0 ? -mn : mn;
+      long long b = mx;
+      if (b < 0)
+        b = 0;
+      int bits = 1; // sign
+      unsigned long long v = (unsigned long long)std::max(a, b + 1);
+      while (v > 0 && bits < 127) {
+        v >>= 1;
+        ++bits;
+      }
+      prec = bits;
+      if (prec < 2)
+        prec = 2;
+    }
+  }
+  if (prec < 1)
+    prec = 1;
+  if (prec > 127)
+    prec = 127;
+
+  Type t = Type::fixedBin(prec, 0);
+  t.ordinal = true;
+  t.ordinalName = st->name;
+  sc->ordinals[st->name] = t;
+
+  bool isStatic = (p == nullptr);
+  for (size_t i = 0; i < st->ordinalMembers.size(); ++i) {
+    Symbol* sym = declare(sc, st->ordinalMembers[i], t, loc, Symbol::Var, isStatic);
+    if (sym) {
+      sym->isValue = true;
+      sym->initExpr = st->ordinalMemberValues[i].get();
+      if (!isStatic && p)
+        p->localSyms.push_back(sym);
+      if (isStatic)
+        sym->isStatic = true;
+    }
+  }
+}
+
 // Extension (ADR-108): a VALUE named constant keeps its storage but no
 // statement may receive a value into it.
 void Sema::checkValueTarget(Expr* t) {
@@ -6958,7 +7143,10 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
     switch (e->op) {
     case Tok::Plus:
     case Tok::Minus:
-      if (complexArith(A, B)) {
+      if (A.ordinal || B.ordinal) {
+        d_.error(e->loc, "arithmetic is not allowed on ORDINAL values", "(120)");
+        e->ty = Type::fixedBin(31, 0);
+      } else if (complexArith(A, B)) {
         e->ty = Type::complexTy();
       } else if (!A.isNumeric() || !B.isNumeric()) {
         d_.error(e->loc,
@@ -6972,7 +7160,10 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
       break;
     case Tok::Star:
       // The product's scale is the sum of the operand scales (ADR-006).
-      if (complexArith(A, B)) {
+      if (A.ordinal || B.ordinal) {
+        d_.error(e->loc, "arithmetic is not allowed on ORDINAL values", "(120)");
+        e->ty = Type::fixedBin(31, 0);
+      } else if (complexArith(A, B)) {
         e->ty = Type::complexTy();
       } else if (!A.isNumeric() || !B.isNumeric()) {
         d_.error(e->loc,
@@ -6991,7 +7182,10 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
       // Same-base operands keep their base; a mixed pair is binary, with the
       // DECIMAL operand converted first. A non-FIXED operand (FLOAT) stays
       // FLOAT for a correct fractional result.
-      if (complexArith(A, B)) {
+      if (A.ordinal || B.ordinal) {
+        d_.error(e->loc, "arithmetic is not allowed on ORDINAL values", "(121)");
+        e->ty = Type::flt(6);
+      } else if (complexArith(A, B)) {
         e->ty = Type::complexTy();
       } else if (!A.isNumeric() || !B.isNumeric()) {
         d_.error(e->loc, "operator requires arithmetic operands", "(121)");
@@ -7004,7 +7198,10 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
       break;
     case Tok::Power:
       // Exponentiation is evaluated in floating point (rule 121, CM5).
-      if (complexArith(A, B)) {
+      if (A.ordinal || B.ordinal) {
+        d_.error(e->loc, "arithmetic is not allowed on ORDINAL values", "(121)");
+        e->ty = Type::flt(6);
+      } else if (complexArith(A, B)) {
         e->ty = Type::complexTy();
       } else if (!A.isNumeric() || !B.isNumeric()) {
         d_.error(e->loc, "operator requires arithmetic operands", "(121)");
@@ -7047,7 +7244,10 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
       // Equality/inequality of a POINTER or OFFSET is allowed only against
       // another locator (rules (15),(22),(117)); mixed locator/arithmetic
       // comparison is diagnosed rather than silently comparing an address.
-      if ((A.isLocator() || B.isLocator()) && !(A.isLocator() && B.isLocator()))
+      if (A.ordinal || B.ordinal) {
+        if (!(A.ordinal && B.ordinal && A.ordinalName == B.ordinalName))
+          d_.error(e->loc, "comparison requires the same ORDINAL type", "(117)");
+      } else if ((A.isLocator() || B.isLocator()) && !(A.isLocator() && B.isLocator()))
         d_.error(e->loc, "a POINTER or OFFSET can only be compared with another locator", "(117)");
       else if (A.isComplex() || B.isComplex()) {
         // Exact part-wise equality (CM5); a complex side against anything
@@ -7069,7 +7269,10 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
         d_.error(e->loc, "ordered comparison of a COMPLEX value is not allowed", "(117)");
       else if (A.isLocator() || B.isLocator())
         d_.error(e->loc, "ordered comparison of a POINTER or OFFSET is not allowed", "(117)");
-      else if (A.isChar() != B.isChar())
+      else if (A.ordinal || B.ordinal) {
+        if (!(A.ordinal && B.ordinal && A.ordinalName == B.ordinalName))
+          d_.error(e->loc, "cannot compare " + A.desc() + " with " + B.desc(), "(117)");
+      } else if (A.isChar() != B.isChar())
         d_.error(e->loc, "cannot compare " + A.desc() + " with " + B.desc(), "(117)");
       e->ty = Type::bit(1);
       break;

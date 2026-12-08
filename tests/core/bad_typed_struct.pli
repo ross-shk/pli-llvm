@@ -1,0 +1,7 @@
+ /* bad typed struct */
+ define structure 1 Pair,
+   2 a fixed bin(31);
+ badts: procedure options(main);
+    declare p type Pair;
+    declare q type nosuch;
+ end badts;

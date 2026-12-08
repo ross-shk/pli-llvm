@@ -143,6 +143,7 @@ struct DeclItem {
   std::vector<InitItem> initItems;     // INITIAL(...) itemlist (arrays, rule 26-31)
   std::string like;                    // LIKE template (rule 43): plain name or S.A.B path
   std::string typeRef;                 // TYPE <alias> (extension, ADR-114); empty = none
+  bool ordinalAttr = false;             // ORDINAL(name) attribute (extension, ADR-404)
   std::string definedBase;             // DEFINED <reference> base name (rule 24); empty = none
   std::vector<DefinedSub> definedSubs; // base subscript list; empty = whole base
   bool hasPos = false;                 // DEFINED base POSITION(n) (rule 24): the 1-based position
@@ -272,6 +273,8 @@ struct Stmt {
                     // dropped in lowering after sema registers the type)
     DefineConstant, // extension (ADR-205): DEFINE CONSTANT name const (lowers
                     // to a Declare carrying the symbol, so inits emit)
+    DefineOrdinal,  // extension (ADR-404): DEFINE ORDINAL name (members...)
+    DefineStructure, // extension (ADR-405): DEFINE STRUCTURE name ...
   } kind = Null;
 
   SourceLoc loc{};
@@ -314,6 +317,12 @@ struct Stmt {
   std::string name;      // DO control variable, CALL target, ENTRY name
   Symbol* sym = nullptr; // resolved control variable / callee
   Type aliasTy;          // DEFINE ALIAS type (extension, ADR-114)
+  // DEFINE ORDINAL (extension, ADR-404): named ordered value set.
+  std::vector<std::string> ordinalMembers;
+  std::vector<ExprP> ordinalMemberValues; // parallel; null when VALUE omitted
+  int ordinalPrec = 0;
+  bool ordinalUnsigned = false;
+  bool ordinalSignedSpecified = false;
 
   // ENTRY statement (rule 56): an alternate entry point, with its own params
   // and optional RETURNS type.

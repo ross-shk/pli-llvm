@@ -346,6 +346,11 @@ std::unique_ptr<Program> Parser::parse() {
     if (cur().isWord("DEFINE") && peek().isWord("ALIAS")) {
       if (StmtP d = parseDefineAlias())
         prog_->defines.push_back(std::move(d));
+    } else if (cur().isWord("DEFINE") && (peek().isWord("ORDINAL") || peek().isWord("STRUCTURE") || peek().isWord("STRUCT"))) {
+      StmtP d;
+      if (peek().isWord("ORDINAL")) d = parseDefineOrdinal();
+      else d = parseDefineStructure();
+      if (d) prog_->defines.push_back(std::move(d));
     } else if (cur().isWord("DEFINE") && peek().isWord("CONSTANT")) {
       // DEFINE CONSTANT at file scope is not implemented in this stage
       // (ADR-205): constants live in a procedure frame, like VALUE does.
@@ -408,6 +413,117 @@ StmtP Parser::parseDefineAlias() {
     resync();
     return nullptr;
   }
+  return st;
+}
+
+// define-ordinal-statement (extension, ADR-404): DEFINE ORDINAL name (member[, ...])
+// [PRECISION(n)] [SIGNED|UNSIGNED];
+StmtP Parser::parseDefineOrdinal() {
+  SourceLoc loc = cur().loc;
+  advance(); // DEFINE
+  if (!atWord("ORDINAL")) {
+    d_.error(cur().loc, "expected ORDINAL after DEFINE (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  advance(); // ORDINAL
+  if (!at(Tok::Word)) {
+    d_.error(cur().loc, "expected an ordinal type name after DEFINE ORDINAL (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  std::string name = cur().text;
+  advance();
+  if (!eat(Tok::LParen)) {
+    d_.error(cur().loc, "expected '(' after the ordinal type name (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  auto st = std::make_unique<Stmt>();
+  st->kind = Stmt::DefineOrdinal;
+  st->loc = loc;
+  st->name = name;
+  // member list
+  for (;;) {
+    if (!at(Tok::Word)) {
+      d_.error(cur().loc, "expected a member name in the ordinal value list (ADR-404)", "");
+      break;
+    }
+    std::string member = cur().text;
+    advance();
+    st->ordinalMembers.push_back(member);
+    ExprP val = nullptr;
+    if (atWord("VALUE")) {
+      advance();
+      if (!eat(Tok::LParen)) {
+        d_.error(cur().loc, "expected '(' after VALUE (ADR-404)", "");
+      } else {
+        val = parseExpr();
+        if (!eat(Tok::RParen)) {
+          d_.error(cur().loc, "expected ')' after the VALUE expression (ADR-404)", "");
+        }
+      }
+    }
+    st->ordinalMemberValues.push_back(std::move(val));
+    if (!eat(Tok::Comma))
+      break;
+  }
+  if (!eat(Tok::RParen)) {
+    d_.error(cur().loc, "expected ')' after the ordinal value list (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  // Optional PRECISION/PREC ( n ) and SIGNED/UNSIGNED, in any order.
+  for (;;) {
+    if (atWord("PRECISION") || atWord("PREC")) {
+      advance();
+      if (!eat(Tok::LParen)) {
+        d_.error(cur().loc, "expected '(' after PRECISION (ADR-404)", "");
+      } else {
+        if (at(Tok::Number)) {
+          st->ordinalPrec = boundedNonNeg(cur().text, cur().loc, d_, "precision", "(16)");
+          advance();
+        }
+        expect(Tok::RParen, "(16)");
+      }
+      continue;
+    }
+    if (atWord("SIGNED")) {
+      st->ordinalSignedSpecified = true;
+      st->ordinalUnsigned = false;
+      advance();
+      continue;
+    }
+    if (atWord("UNSIGNED")) {
+      st->ordinalSignedSpecified = true;
+      st->ordinalUnsigned = true;
+      advance();
+      continue;
+    }
+    break;
+  }
+  if (!eat(Tok::Semi)) {
+    d_.error(cur().loc, "expected ';' after the DEFINE ORDINAL statement (ADR-404)", "");
+    resync();
+    return nullptr;
+  }
+  return st;
+}
+
+// define-structure-statement (extension, ADR-405): reuse DECLARE's structure
+// parsing, then mark the statement so sema registers the level-1 names as
+// typed structure aliases instead of allocating variables.
+StmtP Parser::parseDefineStructure() {
+  advance(); // DEFINE
+  if (!(atWord("STRUCTURE") || atWord("STRUCT"))) {
+    d_.error(cur().loc, "expected STRUCTURE after DEFINE (ADR-405)", "");
+    resync();
+    return nullptr;
+  }
+  advance(); // STRUCTURE/STRUCT
+  auto st = parseDeclare();
+  if (st)
+    st->kind = Stmt::DefineStructure;
   return st;
 }
 
@@ -1239,6 +1355,10 @@ StmtP Parser::keywordStatement(Proc* owner, const std::vector<std::string>& labe
     // peek() only reads ahead, so it is safe in both probe and real modes.
     if (peek().isWord("CONSTANT"))
       return parseDefineConstant();
+    if (peek().isWord("ORDINAL"))
+      return parseDefineOrdinal();
+    if (peek().isWord("STRUCTURE") || peek().isWord("STRUCT"))
+      return parseDefineStructure();
     return parseDefineAlias();
   } // extensions (ADR-114, ADR-205)
   if (kw("IF")) {
@@ -2459,6 +2579,25 @@ void Parser::parseDeclTail(DeclItem& item) {
         }
         continue;
       }
+
+      if (w == "ORDINAL") {
+        // ORDINAL(name) (extension, ADR-404): the declaration's type comes
+        // from a DEFINE ORDINAL. Stored like TYPE, with an ordinal marker.
+        advance();
+        if (!eat(Tok::LParen)) {
+          d_.error(cur().loc, "expected '(' after ORDINAL (ADR-404)", "");
+        } else {
+          if (!at(Tok::Word)) {
+            d_.error(cur().loc, "expected an ordinal type name after ORDINAL (ADR-404)", "");
+          } else {
+            item.typeRef = cur().text;
+            item.ordinalAttr = true;
+            advance();
+          }
+          expect(Tok::RParen, "(16)");
+        }
+        continue;
+      }
       if (w == "VALUE") {
         // VALUE(const) (extension, ADR-108): a named constant. The single
         // constant is stored like a scalar INITIAL; combining it with
@@ -3427,7 +3566,7 @@ bool Parser::tryParseDimension(std::vector<Dim>& out, std::vector<ExprP>& dynBou
            w == "CTL" || w == "AREA" || w == "OFFSET" || w == "VARIABLE" || w == "TASK" ||
            w == "EVENT" || w == "CELL" || w == "UNION" || w == "SECONDARY" || w == "PICTURE" || w == "PIG" ||
            w == "PIC" || w == "LABEL" || w == "COMPLEX" || w == "CPLX" || w == "CPLX" || w == "REAL" ||
-           w == "LIKE" || w == "FILE" || w == "ENTRY" || w == "DEFINED" || w == "DEF" || w == "DEF" || w == "INITACROSS";
+           w == "LIKE" || w == "FILE" || w == "ENTRY" || w == "DEFINED" || w == "DEF" || w == "DEF" || w == "INITACROSS" || w == "ORDINAL";
   };
   if (at(Tok::Word) && isAttrWord(cur().text)) {
     out = std::move(axes);

@@ -1,0 +1,18 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* ordinal extension (ADR-404) */
+ define ordinal Color (Red, Orange, Yellow, Green);
+ define ordinal Intensity (Low value(2), Medium, High);
+ ordtest: procedure options(main);
+    declare c ordinal (Color);
+    declare i ordinal (Intensity);
+    c = Red;
+    if c ^= Red then put skip list('FAIL c0', c);
+    c = Orange;
+    if c ^= Orange then put skip list('FAIL c1', c);
+    i = Medium;
+    if i ^= Medium then put skip list('FAIL i', i);
+    if Red < Orange then;
+    else put skip list('FAIL order');
+    if c = Orange then put skip list('PASS ordinal');
+    else put skip list('FAIL eq');
+ end ordtest;

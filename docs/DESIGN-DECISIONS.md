@@ -15018,3 +15018,30 @@ with the existing `checkedArith` overflow path, conversions use i128/i256 as
 needed, and list-directed/DISPLAY I/O use new `pli_*_fixed128` runtime
 routines passing the value as (lo, hi) halves. `FIXED BINARY` scale limits
 remain 0..62.
+
+## ADR-404 — DEFINE ORDINAL extension
+
+**Context.** z/OS 6.2 permits `DEFINE ORDINAL name (member [VALUE(expr)], ...)`,
+with optional `PRECISION(n)` and `SIGNED`/`UNSIGNED`, and declarations of the
+form `DECLARE x ORDINAL(name)` (or `TYPE name`). An ordinal is a named
+ordered value set over `FIXED BINARY`.
+
+**Decision.** Implement `DEFINE ORDINAL` as an extension (ADR-404). The ordinal
+type is represented internally as a `FIXED BINARY` type carrying an ordinal
+name, so storage, arithmetic-free conversion, and I/O reuse the existing
+binary path. Member names are registered as value constants of that ordinal
+type. Values must be strictly increasing integer constants; precision defaults
+to the range when omitted. Ordinals compare and assign only with members or
+variables of the same ordinal type.
+
+## ADR-405 — DEFINE STRUCTURE / typed structures
+
+**Context.** z/OS 6.2 permits `DEFINE STRUCTURE name` with a level-numbered
+member list, and declarations of the form `DECLARE x TYPE name` (or
+`STRUCTURE(name)`), giving a named "strong" structure type.
+
+**Decision.** Implement `DEFINE STRUCTURE` by reusing the existing DECLARE
+structure parser and hierarchy builder; each level-1 name is registered as an
+alias to the built structure type, so `TYPE name` and member qualification
+reuse the existing structure path. File-scope and procedure-scope definitions
+are both supported.

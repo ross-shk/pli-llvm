@@ -83,6 +83,8 @@ private:
   StmtP parseSelect(Proc* owner);        // SELECT (extension, ADR-104): desugars to IFs
   StmtP parseLoopExit(bool isIterate);   // LEAVE/ITERATE [label] (extension, ADR-105)
   StmtP parseDefineAlias();              // DEFINE ALIAS name attrs (extension, ADR-114)
+  StmtP parseDefineOrdinal();            // DEFINE ORDINAL name (members...) (extension, ADR-404)
+  StmtP parseDefineStructure();          // DEFINE STRUCTURE name ... (extension, ADR-405)
   StmtP parseDefineConstant();           // DEFINE CONSTANT name const (extension, ADR-205)
   static ExprP cloneExpr(const Expr* e); // deep copy for SELECT value lists
   std::vector<InitItem>

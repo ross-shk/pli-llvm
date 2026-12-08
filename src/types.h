@@ -169,6 +169,8 @@ struct Type {
   // NUL-terminates. Deliberately not part of type equivalence.
   bool varyingz = false;
   bool varying4 = false; // VARYING4 (z/OS 6.2); storage alias of VARYING in this compiler
+  bool ordinal = false;  // ORDINAL (extension, ADR-404): named ordered value set over FIXED BINARY
+  std::string ordinalName; // DEFINE ORDINAL type name; part of type equivalence
   // Adjustable CHARACTER length (rule (18)): `CHAR(*)` on a parameter whose
   // length comes from the caller's actual argument at call time, passed as a
   // hidden i64 length argument (mirrors the `*` adjustable array extent).
@@ -375,6 +377,7 @@ struct Type {
   std::string desc() const {
     switch (k) {
     case TK::FixedBin:
+      if (ordinal) return "ORDINAL(" + ordinalName + ")";
       return "FIXED BINARY(" + std::to_string(prec) + "," + std::to_string(scale) + ")";
     case TK::FixedDec:
       return "FIXED DECIMAL(" + std::to_string(prec) + "," + std::to_string(scale) + ")";
@@ -474,6 +477,8 @@ inline Type& Type::operator=(const Type& o) {
   varying = o.varying;
   varyingz = o.varyingz;
   varying4 = o.varying4;
+  ordinal = o.ordinal;
+  ordinalName = o.ordinalName;
   starLen = o.starLen;
   controlled = o.controlled;
   unaligned = o.unaligned;
@@ -495,7 +500,7 @@ inline Type& Type::operator=(Type&& o) noexcept = default;
 inline bool Type::operator==(const Type& o) const {
   if (k != o.k || prec != o.prec || scale != o.scale || len != o.len || varying != o.varying ||
       starLen != o.starLen || unaligned != o.unaligned || isUnion != o.isUnion ||
-      wideDec != o.wideDec || dims != o.dims || paramAxes != o.paramAxes)
+      wideDec != o.wideDec || ordinal != o.ordinal || ordinalName != o.ordinalName || dims != o.dims || paramAxes != o.paramAxes)
     return false;
   if (members.size() != o.members.size())
     return false;

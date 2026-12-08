@@ -1,0 +1,6 @@
+ /* bad ordinal */
+ define ordinal Color (Red, Orange value(1));
+ badord: procedure options(main);
+    declare c ordinal (Color);
+    c = 1;
+ end badord;
