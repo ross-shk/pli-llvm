@@ -9,28 +9,65 @@ name: llvm-deps
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Platform to build (default: all)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - linux-x86_64
+          - linux-aarch64
+          - darwin-arm64
+          - windows-x86_64
 
 permissions:
   contents: write
 
+# Serialize runs: two overlapping runs race the clobber guard and can replace a
+# published stash underneath its pinned sha256.
+concurrency:
+  group: llvm-deps
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+    steps:
+      - name: Select matrix rows
+        id: matrix
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          all='{"include":[
+            {"os":"ubuntu-latest","plat":"linux-x86_64"},
+            {"os":"ubuntu-24.04-arm","plat":"linux-aarch64"},
+            {"os":"macos-latest","plat":"darwin-arm64"},
+            {"os":"windows-latest","plat":"windows-x86_64"}
+          ]}'
+          if [ "$PLATFORM" = "all" ]; then
+            value=$all
+          else
+            value=$(printf '%s' "$all" | jq -c --arg p "$PLATFORM" \
+              '{include:[.include[]|select(.plat==$p)]}')
+          fi
+          if [ "$value" = '{"include":[]}' ]; then
+            echo "::error::unknown platform: $PLATFORM"
+            exit 1
+          fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+
   build-deps:
+    needs: prepare
     defaults:
       run:
         shell: bash
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
-        include:
-          - os: ubuntu-latest
-            plat: linux-x86_64
-          - os: ubuntu-24.04-arm
-            plat: linux-aarch64
-          - os: macos-latest
-            plat: darwin-arm64
-          - os: windows-latest
-            plat: windows-x86_64
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -46,13 +83,10 @@ jobs:
       - name: Set up MSVC env (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
-        with:
-          # Pin the MSVC toolset so the hermetic stash is built with the same
-          # STL as local dev machines (local VS 2022 ships MSVC 14.39, i.e.
-          # VS 2022 17.9.x). MSVC STL is not ABI-stable across patch versions,
-          # so CI must match local or the stash crashes at pre-main
-          # (std::recursive_mutex / mtx_do_lock null-deref).
-          vsVersion: 17.9
+        # Auto-detect VS version available on the GitHub Actions
+        # Windows runner. MSVC STL ABI is not stable across patch
+        # versions, so the local dev machine should match this CI
+        # runner to avoid stash crashes at pre-main.
 
       - name: Report MSVC version (Windows)
         if: runner.os == 'Windows'
@@ -78,15 +112,15 @@ jobs:
             echo "$(cygpath -w "$ZDIR/zstd-v$ZSTD_VER-win64")" >> "$GITHUB_PATH"
           fi
 
-      - name: Build + pack static toolchain (cold; hours)
+      - name: Resolve stash name
         run: |
           LLVM_VER=$(awk -F= '/^LLVM_VER=/{print $2; exit}' scripts/llvm_static.pins)
           DEPS_TAG=$(awk -F= '/^DEPS_TAG=/{print $2; exit}' scripts/llvm_static.pins)
           ASSET=llvm-static-$LLVM_VER-${{ matrix.plat }}.tar.zst
-          sh scripts/build_llvm_static.sh --prefix "$HOME/pli-deps" --pack "$ASSET"
           echo "ASSET=$ASSET" >> "$GITHUB_ENV"
           echo "DEPS_TAG=$DEPS_TAG" >> "$GITHUB_ENV"
 
+      # Fail before the multi-hour build, not after it.
       - name: Guard against clobbering an existing stash asset
         run: |
           # The llvm-deps release is versioned by DEPS_TAG (from pins). Reusing
@@ -100,11 +134,17 @@ jobs:
             fi
           fi
 
+      - name: Build + pack static toolchain (cold; hours)
+        run: sh scripts/build_llvm_static.sh --prefix "$HOME/pli-deps" --pack "$ASSET"
+
       - name: Upload stash to llvm-deps release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.DEPS_TAG }}
           files: ${{ env.ASSET }}
+          # The guard above is authoritative: never silently replace a published
+          # stash (its sha256 is pinned in scripts/llvm_static.pins).
+          overwrite_files: false
           # A missing tarball must fail the job: a silent "matched nothing"
           # upload leaves the release empty and breaks every consumer build.
           fail_on_unmatched_files: true

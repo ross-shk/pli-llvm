@@ -94,7 +94,15 @@ std::unique_ptr<llvm::TargetMachine> createTargetMachine(const std::string& trip
   opts.FunctionSections = true;
   // --march=native: use host CPU's feature set (opt-in; default stays generic).
   std::string cpu = marchNative ? llvm::sys::getHostCPUName().str() : "generic";
-  const char* features = "";
+  std::string features;
+  // RISC-V's "generic" CPU carries no FPU, but Linux userland (musl/glibc,
+  // crt objects) is lp64d. Be explicit so codegen uses double-float hardware
+  // instead of __adddf3-style soft-float calls that cannot match that ABI.
+  if (ttm.getArch() == llvm::Triple::riscv64) {
+    if (!marchNative)
+      cpu = "generic-rv64";
+    features = "+m,+a,+f,+d,+c,+zicsr,+zifencei";
+  }
   return std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(
       ttm, cpu, features, opts, llvm::Reloc::PIC_, llvm::CodeModel::Small, lvl));
 }

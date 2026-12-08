@@ -73,7 +73,7 @@ $PLI --triple arm64-apple-macosx15.0 "$OUT.pli" -c -o "$OUT.arm64.o" \
 #    export/reexport correctness is out of scope for this check.
 $PLI --triple arm64-apple-macosx15.0 "$OUT.pli" --shared -o "$OUT.dylib" \
   || { echo "FAIL: arm64 -shared"; ok=0; }
-"$READOBJ" --file-headers "$OUT.dylib" | grep -q "FileType: Dylib" \
+"$READOBJ" --file-headers "$OUT.dylib" | grep -Eq "FileType: (Dylib|DynamicLibrary)" \
   || { echo "FAIL: -shared not Dylib"; ok=0; }
 
 # Optional: when run ON macOS, execute the binaries natively.
