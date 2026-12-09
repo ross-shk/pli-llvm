@@ -235,7 +235,7 @@ jobs:
               -DCMAKE_SYSROOT="$HOME/pli-musl-riscv64" \
               -DCMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN=/usr \
               -DCMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN=/usr \
-              -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
+              -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -static" \
               -DCMAKE_BUILD_TYPE=Release -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           else
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
