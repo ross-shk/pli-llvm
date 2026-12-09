@@ -51,6 +51,12 @@ grep -Fq -- '-DPLI_TEST_CLANG="$PWD/build/riscv64-test-clang"' "$WORKFLOW" \
   || fail "RISC-V tests do not select a target clang wrapper"
 grep -Fq -- '-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld' "$WORKFLOW" \
   || fail "RISC-V compiler links with the host linker instead of LLD"
+grep -Fq -- '-DCMAKE_SYSROOT="$HOME/pli-musl-riscv64"' "$WORKFLOW" \
+  || fail "RISC-V CMake compiler checks cannot find the musl sysroot"
+grep -Fq -- '-DCMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN=/usr' "$WORKFLOW" \
+  || fail "RISC-V C compiler checks cannot find the GCC toolchain"
+grep -Fq -- '-DCMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN=/usr' "$WORKFLOW" \
+  || fail "RISC-V C++ compiler checks cannot find the GCC toolchain"
 grep -Fq -- '-fuse-ld=lld -static "\$@"' "$WORKFLOW" \
   || fail "RISC-V test programs link with the host linker instead of LLD"
 grep -Fq -- '-DCMAKE_SYSTEM_PROCESSOR=riscv64' "$WORKFLOW" \

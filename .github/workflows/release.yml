@@ -232,6 +232,9 @@ jobs:
               -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
               -DCMAKE_C_COMPILER_TARGET=riscv64-linux-musl \
               -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-musl \
+              -DCMAKE_SYSROOT="$HOME/pli-musl-riscv64" \
+              -DCMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN=/usr \
+              -DCMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN=/usr \
               -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
               -DCMAKE_BUILD_TYPE=Release -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           else
