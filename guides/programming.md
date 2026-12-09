@@ -463,6 +463,19 @@ Precedence, lowest to highest: `||`, then `+ -`, then `* /`, then `**`, then pre
 
 Non-strings convert automatically (`char(42)` gives `'42'`), so `'n=' || 42` just works.
 
+### Multiple assignment
+
+A comma-separated target list assigns the same value to several variables. Each
+destination applies its own normal assignment conversion; the value is not first
+forced into the type of the leftmost target.
+
+```pli
+ dcl count fixed bin(31);
+ dcl ratio float bin(53);
+
+ count, ratio = 1;       /* count = 1, ratio = 1.0 */
+```
+
 ### Comparisons
 
 The usual `> >= = < <=` plus `^=` / `¬=` for "not equal". Complex values only support `=` / `^=` part-wise — ordering complex numbers is an error, same as in Python.
@@ -522,6 +535,28 @@ clauses. A skipped function call has no side effects:
    total = total * 2;
  end;
 ```
+
+A plain specification without `to`, `by`, `while`, or `repeat` supplies one
+value. Separate several such specifications with commas to run the body once
+for each value, from left to right. The control variable can be numeric or a
+string:
+
+```pli
+ dcl item char(5);
+
+ do i = 1, 3, 5;
+   put skip list(i);             /* 1, then 3, then 5 */
+ end;
+
+ do item = 'TRAIN', 'CAR', 'PLANE';
+   put skip list(trim(item));
+ end;
+```
+
+After the loop, the control variable retains its last value. `leave` exits the
+whole loop and `iterate` advances to the next value. A comma-separated list
+currently supports these single-value specifications only; iterative `to`,
+`by`, `while`, and `repeat` forms cannot be mixed into the list.
 
 > Always declare your loop counter (`dcl i ...`). Undeclared names get an implicit type, which surprises beginners.
 
@@ -1617,6 +1652,34 @@ including varying strings. You can also declare a built-in explicitly:
 
 The declaration reserves the name for the built-in; calls otherwise work as
 usual.
+
+`length(x)` returns the current length of a varying string and the declared
+length of a nonvarying one. `maxlength(x)` returns its maximum capacity. Both
+character and bit strings can be varying; bit-string lengths are counted in
+bits. Use `copy` with `maxlength` to fill a value to its capacity:
+
+```pli
+ dcl bits bit(9) varying;
+
+ bits = copy('1'b, maxlength(bits));  /* 111111111'b */
+ email = copy('-', maxlength(email)); /* 40 dashes */
+```
+
+For a one-dimensional character array, `index` and `substr` operate on every
+element. Scalar arguments are reused for each element, and another array can
+supply positions or lengths. `string` joins the array elements in order:
+
+```pli
+ dcl words(3) char(8) varying initial('CAT', 'DOG', 'FOX');
+ dcl where(3) fixed bin(31);
+
+ where = index('CAT DOG FOX', words);
+ words = substr(words, 1, 2);
+ put skip list(string(words));       /* CADOFO */
+```
+
+`string` currently supports static one-dimensional character arrays, not
+structures or general aggregates.
 
 Numbers and math (think `math` + `sum`):
 
