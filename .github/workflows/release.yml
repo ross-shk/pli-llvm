@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # CI: build release binaries for macOS ARM64, Linux x86_64/AArch64/RISC-V64,
-# and Windows x86_64/ARM64 on tag push, then publish.
+# and Windows x86_64 on tag push, then publish.
 name: release
 
 on:
@@ -38,7 +38,7 @@ jobs:
             platdir: linux-aarch64
           # Cross-compile on x86_64 Ubuntu; hosted RISC-V runners are not
           # available. QEMU below runs the compiler and its test programs.
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             asset: pli-linux-riscv64
             platdir: linux-riscv64
           - os: macos-latest
@@ -47,12 +47,6 @@ jobs:
           - os: windows-latest
             asset: pli-windows-x86_64
             platdir: windows-x86_64
-          # windows-11-arm: native ARM64 build. The image's preinstalled
-          # Python is x64-emulated, and bash/uname may report x86_64 under
-          # emulation — keep steps architecture-agnostic (ADR-408).
-          - os: windows-11-arm
-            asset: pli-windows-arm64
-            platdir: windows-arm64
     runs-on: ${{ matrix.os }}
     env:
       # Explicit stash platform: uname/PROCESSOR_* can report x64 under

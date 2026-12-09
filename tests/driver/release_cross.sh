@@ -24,12 +24,21 @@ grep -Fq -- 'CLANG=${PLI_TEST_CLANG}' "$CMAKELISTS" \
 grep -Fq -- 'set(PLI_GCC_TOOLCHAIN "" CACHE PATH' "$CMAKELISTS" \
   || fail "cross builds cannot select a GCC sysroot toolchain"
 
-# All planned release targets must be present, including an emulated RISC-V leg.
+# The v1.0a release has five targets; Windows ARM64 is deferred.
 for asset in \
   pli-linux-x86_64 pli-linux-aarch64 pli-linux-riscv64 \
-  pli-darwin-arm64 pli-windows-x86_64 pli-windows-arm64; do
+  pli-darwin-arm64 pli-windows-x86_64; do
   grep -Fq -- "asset: $asset" "$WORKFLOW" || fail "release matrix lacks $asset"
 done
+if grep -Fq -- 'asset: pli-windows-arm64' "$WORKFLOW"; then
+  fail "release matrix still includes deferred Windows ARM64"
+fi
+# Ubuntu 26.04 dropped qemu-user-static; keep RISC-V on the supported LTS image.
+awk '
+  /- os:/ { os=$3 }
+  /asset: pli-linux-riscv64/ { found=(os == "ubuntu-24.04") }
+  END { exit !found }
+' "$WORKFLOW" || fail "RISC-V release is not pinned to Ubuntu 24.04 with qemu-user-static"
 grep -Fq -- 'platdir: linux-riscv64' "$WORKFLOW" \
   || fail "release matrix lacks the RISC-V platform directory"
 grep -Fq -- 'musl-1.2.4.tar.gz' "$WORKFLOW" \
