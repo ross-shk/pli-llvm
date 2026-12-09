@@ -150,6 +150,8 @@ jobs:
           # when building clangSerialization with PCH enabled. Disable PCH for
           # this platform as a workaround.
           echo "CMAKE_EXTRA_FLAGS=-DLLVM_ENABLE_PCH=OFF" >> "$GITHUB_ENV"
+          # Also pass directly to build script via env var for reliability
+          echo "LLVM_ENABLE_PCH_OFF=1" >> "$GITHUB_ENV"
 
       - name: Fetch native host tools (Linux RISC-V64 cross build)
         if: matrix.plat == 'linux-riscv64'

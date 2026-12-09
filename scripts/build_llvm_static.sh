@@ -129,6 +129,15 @@ case "${CMAKE_EXTRA_FLAGS:-}" in
   *) BUILD_UTILS=OFF ;;
 esac
 
+# Windows ARM64: disable PCH to work around MSVC ICE in xmemory (C1001).
+# Can be triggered by LLVM_ENABLE_PCH_OFF=1 env var.
+if [ -n "${LLVM_ENABLE_PCH_OFF:-}" ]; then
+  case "${CMAKE_EXTRA_FLAGS:-}" in
+    *LLVM_ENABLE_PCH=OFF*) ;;
+    *) CMAKE_EXTRA_FLAGS="${CMAKE_EXTRA_FLAGS:-} -DLLVM_ENABLE_PCH=OFF" ;;
+  esac
+fi
+
 cmake -G Ninja -S "llvm-project-$LLVM_VER.src/llvm" -B llvm-build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_PREFIX_PATH="$PREFIX" \
