@@ -58,6 +58,9 @@ def main(runtime_dir: str) -> None:
                 continue
             with open(path, "rb") as f:
                 data = f.read()
+            # Canonical LF: a Windows checkout with core.autocrlf=true must
+            # produce the same hash as the LF tree the blobs were built from.
+            data = data.replace(b"\r\n", b"\n")
             h.update(b"file ")
             h.update(rel.encode("utf-8"))
             h.update(b"\n")

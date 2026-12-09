@@ -9,6 +9,13 @@
 # host; no run_tests.py skip-list entry needed.
 set -u
 ROOT=${ROOT:-.}
+# Release builds may deliberately embed stale blobs (CMake configure sets
+# PLI_ALLOW_STALE_DARWIN_RUNTIME=ON); mirror that opt-out here so the release
+# gate matches the configure-time gate.
+if [ "${PLI_ALLOW_STALE_DARWIN_RUNTIME:-}" = "ON" ]; then
+  echo "SKIP: PLI_ALLOW_STALE_DARWIN_RUNTIME=ON (stale Darwin blobs allowed)"
+  exit 0
+fi
 if [ ! -e "$ROOT/platform/darwin-runtime/SHA256SUMS" ]; then
   echo "SKIP: no Darwin runtime blobs vendored (bootstrap on macOS with scripts/gen_darwin_runtime.py)"
   exit 0

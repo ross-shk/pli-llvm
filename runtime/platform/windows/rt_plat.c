@@ -293,9 +293,16 @@ static LONG rt_report_overflow(EXCEPTION_POINTERS *ep) {
   CONTEXT *ctx = ep->ContextRecord;
   /* The report is entered as if it had been called: the emergency
    * stack's top is the return address slot, so the frame that the
-   * prologue sets up lands 16-byte aligned, as the ABI wants. */
+   * prologue sets up lands 16-byte aligned, as the ABI wants. ARM64 has
+   * no return slot (the link register carries it) and requires SP to stay
+   * 16-byte aligned, so park it 16 bytes below the top instead. */
+#if defined(__aarch64__)
+  ctx->Sp = (DWORD64)((uintptr_t)alt + RT_EMERGENCY_BYTES - 16);
+  ctx->Pc = (DWORD64)(uintptr_t)rt_overflow_report;
+#else
   ctx->Rsp = (DWORD64)((uintptr_t)alt + RT_EMERGENCY_BYTES - 8);
   ctx->Rip = (DWORD64)(uintptr_t)rt_overflow_report;
+#endif
   return EXCEPTION_CONTINUE_EXECUTION;
 }
 
@@ -603,7 +610,11 @@ void pli_sleep_ms(long long ms) {
 /* MinGW supplies sin/cos/exp/log/sqrt/pow/floor/ceil/fmod/fabs/atan2 as
  * long-double wrappers, while the UCRT import library has only the __imp_
  * slot. These definitions win over libmingwex.a, so an intrinsic-lowered
- * math call stays on UCRT's double routine. */
+ * math call stays on UCRT's double routine. llvm-mingw's aarch64 import
+ * libraries already export direct double thunks (and put them in the same
+ * archive member as the __imp_ slot), so defining them here would collide;
+ * skip the wrappers there and let the import library provide them. */
+#if !defined(__aarch64__)
 extern double (*__imp_sin)(double);
 extern double (*__imp_cos)(double);
 extern double (*__imp_exp)(double);
@@ -627,6 +638,7 @@ double ceil(double x) { return __imp_ceil(x); }
 double fmod(double x, double y) { return __imp_fmod(x, y); }
 double fabs(double x) { return __imp_fabs(x); }
 double atan2(double y, double x) { return __imp_atan2(y, x); }
+#endif
 
 /* --- shared wrapper (platform-independent; was the header's tail) */
 /* Spawn a detached thread running fn(arg); returns 0 on success. */

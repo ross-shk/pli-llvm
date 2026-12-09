@@ -86,11 +86,16 @@ case "$(uname -s)" in
     # --- Windows: mingw-w64, no MSVC ---
     EXE=.exe
     PLI_EXE=pli.exe
-    SYSROOT=platform/windows-mingw
+    SYSROOT=platform/windows-mingw/x86_64
     STATIC_CHECK=
-    # Keep this list in step with the embedded sysroot manifest.
+    # Keep this list in step with the embedded sysroot manifest (ADR-409:
+    # arch-prefixed mingw sets; aarch64's fltused.o is build-generated and
+    # its __chkstk comes from the compiler-rt builtins in libgcc.a).
     for f in crt2.o crtbegin.o crtend.o fltused.o chkstk.o libgcc.a libkernel32.a libmsvcrt.a libmingw32.a libmingwex.a libmoldname.a libucrt.a libadvapi32.a libshell32.a libuser32.a libws2_32.a; do
       [ -f "$SYSROOT/$f" ] || { echo "FAIL: sysroot source missing ($SYSROOT/$f)"; exit 1; }
+    done
+    for f in crt2.o crtbegin.o crtend.o libgcc.a libkernel32.a libmsvcrt.a libmingw32.a libmingwex.a libmoldname.a libucrt.a libadvapi32.a libshell32.a libuser32.a libws2_32.a; do
+      [ -f "platform/windows-mingw/aarch64/$f" ] || { echo "FAIL: sysroot source missing (platform/windows-mingw/aarch64/$f)"; exit 1; }
     done
     if stage; then link_and_run "" 'embedded link sysroot.*multi'; fi
     ;;

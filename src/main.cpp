@@ -1209,20 +1209,29 @@ int main(int argc, char** argv) {
           argStore.push_back("--build-id");
         }
       } else if (isCOFF) {
-        // Windows/mingw: MinGW driver (GNU-ld-compatible). Use explicit mem
-        // blob paths for all sysroot artifacts; no -L sysroot dir. Shared libs
-        // drop CRT objects and --subsystem, and add /DLL + --export-all-symbols.
+        // Windows/mingw: MinGW driver (GNU-ld-compatible). Arch-prefixed
+        // sysroot logical paths (x86_64/, aarch64/) and the matching -m
+        // machine type (ADR-409). Use explicit mem blob paths for all
+        // sysroot artifacts; no -L sysroot dir. Shared libs drop CRT objects
+        // and --subsystem, and add /DLL + --export-all-symbols.
+        const std::string arch = llt.getArchName().str();
+        const bool isAArch64 = llt.getArch() == llvm::Triple::aarch64;
+        auto coffPath = [&](const char* f) {
+          return sysrootPath(arch + "/" + f);
+        };
         argStore.push_back("-m");
-        argStore.push_back("i386pep");
+        argStore.push_back(isAArch64 ? "arm64pe" : "i386pep");
         if (!buildSharedLib) {
-          std::string crt2 = sysrootPath("crt2.o");
-          std::string crtbegin = sysrootPath("crtbegin.o");
-          std::string fltused = sysrootPath("fltused.o");
-          std::string chkstk = sysrootPath("chkstk.o");
-          std::string gsStubs = sysrootPath("gs_stubs.o");
-          std::string crtend = sysrootPath("crtend.o");
-          if (crt2.empty() || crtbegin.empty() || fltused.empty() || chkstk.empty() ||
-              gsStubs.empty() || crtend.empty()) {
+          std::string crt2 = coffPath("crt2.o");
+          std::string crtbegin = coffPath("crtbegin.o");
+          std::string fltused = coffPath("fltused.o");
+          // x86_64 needs the GNU-named __chkstk thunk; aarch64 gets __chkstk
+          // from the vendored compiler-rt builtins (libgcc.a).
+          std::string chkstk = isAArch64 ? std::string() : coffPath("chkstk.o");
+          std::string gsStubs = coffPath("gs_stubs.o");
+          std::string crtend = coffPath("crtend.o");
+          if (crt2.empty() || crtbegin.empty() || fltused.empty() ||
+              (!isAArch64 && chkstk.empty()) || gsStubs.empty() || crtend.empty()) {
             std::cerr << "pli: incomplete sysroot — cannot link\n";
             removeTempObjects();
             if (ownsSysrootDir)
@@ -1234,7 +1243,8 @@ int main(int argc, char** argv) {
           for (const std::string& o : objs)
             argStore.push_back(o);
           argStore.push_back(fltused);
-          argStore.push_back(chkstk);
+          if (!chkstk.empty())
+            argStore.push_back(chkstk);
           argStore.push_back(gsStubs);
           argStore.push_back(crtend);
         } else {
@@ -1244,9 +1254,9 @@ int main(int argc, char** argv) {
           // keep those objects but drop the entry/CRT objects (crt2, crtbegin,
           // crtend, gsStubs) and --subsystem. A shared DLL has no entry point,
           // so pass /NOENTRY so lld-link does not require DllMainCRTStartup.
-          std::string fltused = sysrootPath("fltused.o");
-          std::string chkstk = sysrootPath("chkstk.o");
-          if (fltused.empty() || chkstk.empty()) {
+          std::string fltused = coffPath("fltused.o");
+          std::string chkstk = isAArch64 ? std::string() : coffPath("chkstk.o");
+          if (fltused.empty() || (!isAArch64 && chkstk.empty())) {
             std::cerr << "pli: incomplete sysroot — cannot link\n";
             removeTempObjects();
             if (ownsSysrootDir)
@@ -1254,13 +1264,14 @@ int main(int argc, char** argv) {
             return 1;
           }
           argStore.push_back(fltused);
-          argStore.push_back(chkstk);
+          if (!chkstk.empty())
+            argStore.push_back(chkstk);
         }
         // Import libs + GCC helpers: pass as explicit file paths.
         for (const char* lib : {"libmingw32.a", "libgcc.a", "libmoldname.a", "libmingwex.a",
                                 "libucrt.a", "libmsvcrt.a", "libkernel32.a", "libadvapi32.a",
                                 "libshell32.a", "libuser32.a", "libws2_32.a"}) {
-          std::string p = sysrootPath(lib);
+          std::string p = coffPath(lib);
           if (p.empty()) {
             std::cerr << "pli: incomplete sysroot (missing " << lib << ") — cannot link\n";
             removeTempObjects();

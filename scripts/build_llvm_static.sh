@@ -80,6 +80,47 @@ fetch "https://github.com/llvm/llvm-project/releases/download/$LLVM_TAG/llvm-pro
   || { echo "build_llvm_static.sh: LLVM tarball checksum mismatch" >&2; exit 1; }
 [ -d "llvm-project-$LLVM_VER.src" ] || tar -xf "llvm-project-$LLVM_VER.src.tar.xz"
 
+# Cross builds need TableGen executables that run on the build host. Installed
+# stashes intentionally omit utility-only tools, so build all three flavors
+# from the same pinned sources instead of aliasing a possibly absent binary.
+NATIVE_TOOL_DIR=
+for flag in ${CMAKE_EXTRA_FLAGS:-}; do
+  case "$flag" in
+    -DLLVM_NATIVE_TOOL_DIR=*) NATIVE_TOOL_DIR=${flag#*=} ;;
+  esac
+done
+if [ -n "$NATIVE_TOOL_DIR" ]; then
+  NATIVE_BUILD="$WORKDIR/llvm-native-build"
+  NATIVE_TOOLS_MISSING=OFF
+  for tool in llvm-min-tblgen llvm-tblgen clang-tblgen; do
+    [ -x "$NATIVE_TOOL_DIR/$tool" ] || NATIVE_TOOLS_MISSING=ON
+  done
+  if [ "$NATIVE_TOOLS_MISSING" = "ON" ]; then
+    HOST_CC=$(command -v clang) || { echo "build_llvm_static.sh: native clang required" >&2; exit 1; }
+    HOST_CXX=$(command -v clang++) || { echo "build_llvm_static.sh: native clang++ required" >&2; exit 1; }
+    cmake -G Ninja -S "llvm-project-$LLVM_VER.src/llvm" -B "$NATIVE_BUILD" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER="$HOST_CC" -DCMAKE_CXX_COMPILER="$HOST_CXX" \
+      -DLLVM_ENABLE_PROJECTS=clang \
+      -DLLVM_TARGETS_TO_BUILD="X86;AArch64;RISCV" \
+      -DLLVM_BUILD_UTILS=ON \
+      -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
+      -DLLVM_INCLUDE_BENCHMARKS=OFF \
+      -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
+      -DLLVM_ENABLE_Z3_SOLVER=OFF -DLLVM_ENABLE_LIBXML2=OFF \
+      -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_LIBEDIT=OFF \
+      -DLLVM_ENABLE_EH=OFF -DLLVM_ENABLE_RTTI=OFF \
+      || { echo "build_llvm_static.sh: native-tools configure failed" >&2; exit 1; }
+    cmake --build "$NATIVE_BUILD" -j"$JOBS" --target llvm-min-tblgen llvm-tblgen clang-tblgen \
+      || { echo "build_llvm_static.sh: native-tools build failed" >&2; exit 1; }
+    mkdir -p "$NATIVE_TOOL_DIR"
+    cp "$NATIVE_BUILD/bin/llvm-min-tblgen" "$NATIVE_BUILD/bin/llvm-tblgen" \
+      "$NATIVE_BUILD/bin/clang-tblgen" "$NATIVE_TOOL_DIR/"
+  fi
+  "$NATIVE_TOOL_DIR/llvm-tblgen" --version >/dev/null \
+    || { echo "build_llvm_static.sh: native llvm-tblgen is not executable on this host" >&2; exit 1; }
+fi
+
 # zlib (static only; skipped on Windows, see above). Use the /fossils archive:
 # zlib.net keeps only the current release at the root, so a pinned older
 # version 404s there but stays forever under fossils (version-pinned URL).
@@ -122,26 +163,19 @@ else
   ZLIB_ARGS="-DLLVM_ENABLE_ZLIB=OFF"
 fi
 
-# Cross builds (e.g. linux-riscv64 on x86_64) need native tblgen tools.
-# They set LLVM_NATIVE_TOOL_DIR via CMAKE_EXTRA_FLAGS; we must build utils.
-case "${CMAKE_EXTRA_FLAGS:-}" in
-  *LLVM_NATIVE_TOOL_DIR*) BUILD_UTILS=ON ;;
-  *) BUILD_UTILS=OFF ;;
-esac
+# Cross builds use the separate native TableGen tools prepared above; there is
+# no need to build or install target-architecture utility executables.
+BUILD_UTILS=OFF
 
 # Windows ARM64: disable PCH to work around MSVC ICE in xmemory (C1001).
 # Can be triggered by LLVM_ENABLE_PCH_OFF=1 env var.
 if [ -n "${LLVM_ENABLE_PCH_OFF:-}" ]; then
-  # Always ensure both flags are present (env var from workflow may only have LLVM_ENABLE_PCH)
+  # LLVM 23 uses CMake's standard PCH switch; its old LLVM-specific flags are unused.
   case "${CMAKE_EXTRA_FLAGS:-}" in
-    *CLANG_ENABLE_PCH=OFF*) ;;
-    *) CMAKE_EXTRA_FLAGS="${CMAKE_EXTRA_FLAGS:-} -DCLANG_ENABLE_PCH=OFF" ;;
+    *CMAKE_DISABLE_PRECOMPILE_HEADERS=ON*) ;;
+    *) CMAKE_EXTRA_FLAGS="${CMAKE_EXTRA_FLAGS:-} -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON" ;;
   esac
-  case "${CMAKE_EXTRA_FLAGS:-}" in
-    *LLVM_ENABLE_PCH=OFF*) ;;
-    *) CMAKE_EXTRA_FLAGS="${CMAKE_EXTRA_FLAGS:-} -DLLVM_ENABLE_PCH=OFF" ;;
-  esac
-  echo "build_llvm_static.sh: LLVM_ENABLE_PCH_OFF set, ensuring -DLLVM_ENABLE_PCH=OFF -DCLANG_ENABLE_PCH=OFF in CMAKE_EXTRA_FLAGS" >&2
+  echo "build_llvm_static.sh: LLVM_ENABLE_PCH_OFF set, ensuring -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON in CMAKE_EXTRA_FLAGS" >&2
   echo "build_llvm_static.sh: CMAKE_EXTRA_FLAGS = ${CMAKE_EXTRA_FLAGS}" >&2
 fi
 

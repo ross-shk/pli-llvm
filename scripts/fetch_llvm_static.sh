@@ -10,7 +10,8 @@
 # pin is bumped (build_llvm_static.sh --pack).
 #
 # Usage: fetch_llvm_static.sh --prefix <dir>
-# Env:   PLI_DEPS_TAG=<tag> override the release tag (testing/forks)
+# Env:   PLI_DEPS_PLATFORM=<plat> explicit stash platform (e.g. windows-arm64)
+#        PLI_DEPS_TAG=<tag> override the release tag (testing/forks)
 #        PLI_DEPS_URL=<base> override the release base URL
 set -u
 
@@ -28,23 +29,29 @@ SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PINS=$SELF_DIR/llvm_static.pins
 
 # Platform name = release matrix key (must match release.yml + llvm-deps.yml).
-case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) PLAT=linux-x86_64 ;;
-  Linux-aarch64|Linux-arm64) PLAT=linux-aarch64 ;;
-  Linux-riscv64) PLAT=linux-riscv64 ;;
-  Darwin-arm64|Darwin-aarch64) PLAT=darwin-arm64 ;;
-  Darwin-x86_64) PLAT=darwin-x86_64 ;;
-  MINGW*|MSYS*|CYGWIN*|Windows_NT*)
-    # Under x64 emulation on ARM64 Windows, PROCESSOR_ARCHITECTURE reads
-    # AMD64 while PROCESSOR_ARCHITEW6432 carries the native arch — prefer it,
-    # so an emulated bash still fetches the native ARM64 stash.
-    case "${PROCESSOR_ARCHITEW6432:-$PROCESSOR_ARCHITECTURE}" in
-      AMD64|x86_64) PLAT=windows-x86_64 ;;
-      ARM64|arm64) PLAT=windows-arm64 ;;
-      *) echo "fetch_llvm_static.sh: unsupported Windows arch" >&2; exit 2 ;;
-    esac ;;
-  *) echo "fetch_llvm_static.sh: unsupported platform ($(uname -s)-$(uname -m))" >&2; exit 2 ;;
-esac
+# CI sets PLI_DEPS_PLATFORM explicitly from the matrix: uname/PROCESSOR_* can
+# report x64 under emulation on Windows ARM64, which would fetch the wrong stash.
+if [ -n "${PLI_DEPS_PLATFORM:-}" ]; then
+  PLAT=$PLI_DEPS_PLATFORM
+else
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) PLAT=linux-x86_64 ;;
+    Linux-aarch64|Linux-arm64) PLAT=linux-aarch64 ;;
+    Linux-riscv64) PLAT=linux-riscv64 ;;
+    Darwin-arm64|Darwin-aarch64) PLAT=darwin-arm64 ;;
+    Darwin-x86_64) PLAT=darwin-x86_64 ;;
+    MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+      # Under x64 emulation on ARM64 Windows, PROCESSOR_ARCHITECTURE reads
+      # AMD64 while PROCESSOR_ARCHITEW6432 carries the native arch — prefer it,
+      # so an emulated bash still fetches the native ARM64 stash.
+      case "${PROCESSOR_ARCHITEW6432:-$PROCESSOR_ARCHITECTURE}" in
+        AMD64|x86_64) PLAT=windows-x86_64 ;;
+        ARM64|arm64) PLAT=windows-arm64 ;;
+        *) echo "fetch_llvm_static.sh: unsupported Windows arch" >&2; exit 2 ;;
+      esac ;;
+    *) echo "fetch_llvm_static.sh: unsupported platform ($(uname -s)-$(uname -m))" >&2; exit 2 ;;
+  esac
+fi
 
 # Read pins. LLVM_VER, DEPS_TAG from the [meta] header; sha per platform row.
 LLVM_VER=$(awk -F= '/^LLVM_VER=/{print $2; exit}' "$PINS")

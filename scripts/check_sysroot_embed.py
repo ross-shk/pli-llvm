@@ -3,17 +3,18 @@
 # Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM
 """scripts/check_sysroot_embed.py — assert the embedded link sysroot is complete.
 
-The Windows build is the only target that compiles sysroot objects at build
-time (gs_stubs.o, chkstk.o, ...) then embeds them via gen_sysroot_embed.py.
-If one of those build-generated files is dropped (e.g. the historical
-"gs_stubs.o missing from PLI_SYSROOT_FILES" bug), user links fail with an
+The MinGW sysroot includes build-time stubs (gs_stubs.o for both COFF
+arches, aarch64 fltused.o) that get embedded via gen_sysroot_embed.py. If one
+of those build-generated files is dropped (e.g. the historical "gs_stubs.o
+missing from PLI_SYSROOT_FILES" bug), user links fail with an
 incomplete-sysroot error that only surfaces at the Test step or later — well
 after the seam rotted. This step inspects the generated manifest
 (embedded_sysroot.inc) right after the Build step and fails fast if any
 expected entry is absent.
 
-Runs on the Windows CI job only (the Unix sysroots are checked-in sidecars
-with no build-time embedding, so they cannot regress this way).
+Runs on the Windows CI job only, where the Windows user-program link is the
+end-to-end gate; the untrusted host side is checked by
+tests/driver/vendor_sysroot.sh.
 
 Usage:
   check_sysroot_embed.py <manifest.inc> <expected.name> [<expected.name> ...]

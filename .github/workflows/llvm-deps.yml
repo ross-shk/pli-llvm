@@ -141,7 +141,7 @@ jobs:
           sudo apt-get install -y clang gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libc6-dev-riscv64-cross
           echo "CC=clang --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
           echo "CXX=clang++ --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
-          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu -DLLVM_NATIVE_TOOL_DIR=$HOME/pli-deps-native/bin -DLLVM_HOST_TRIPLE=riscv64-linux-gnu" >> "$GITHUB_ENV"
+          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu -DLLVM_NATIVE_TOOL_DIR=$HOME/pli-llvm-native/bin -DLLVM_HOST_TRIPLE=riscv64-linux-gnu" >> "$GITHUB_ENV"
 
       - name: Configure Windows ARM64 MSVC ICE workaround
         if: matrix.plat == 'windows-arm64'
@@ -149,29 +149,9 @@ jobs:
           # MSVC on ARM64 hits an internal compiler error (C1001) in xmemory
           # when building clangSerialization with PCH enabled. Disable PCH for
           # this platform as a workaround.
-          echo "CMAKE_EXTRA_FLAGS=-DLLVM_ENABLE_PCH=OFF" >> "$GITHUB_ENV"
+          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON" >> "$GITHUB_ENV"
           # Also pass directly to build script via env var for reliability
           echo "LLVM_ENABLE_PCH_OFF=1" >> "$GITHUB_ENV"
-
-      - name: Fetch native host tools (Linux RISC-V64 cross build)
-        if: matrix.plat == 'linux-riscv64'
-        env:
-          # The cross build needs an x86_64 llvm-tblgen regardless of how the
-          # runner reports its platform.
-          PLI_DEPS_PLATFORM: linux-x86_64
-        run: |
-          mkdir -p "$HOME/pli-deps-native"
-          sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps-native"
-
-      - name: Add llvm-min-tblgen alias (Linux RISC-V64 cross build)
-        if: matrix.plat == 'linux-riscv64'
-        run: |
-          # The prebuilt x86_64 stash ships llvm-tblgen but not llvm-min-tblgen
-          # (LLVM_BUILD_UTILS=OFF). Cross-compiled target def generation still
-          # invokes llvm-min-tblgen, so alias it to the full tblgen binary.
-          if [ -x "$HOME/pli-deps-native/bin/llvm-tblgen" ] && [ ! -e "$HOME/pli-deps-native/bin/llvm-min-tblgen" ]; then
-            ln -s llvm-tblgen "$HOME/pli-deps-native/bin/llvm-min-tblgen"
-          fi
 
       - name: Resolve stash name
         run: |

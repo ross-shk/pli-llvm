@@ -14,6 +14,14 @@ OUT=tests/driver/out/qemu_cross
 mkdir -p tests/driver/out "$OUT"
 ok=1
 
+# Host OS: only a Linux host can run a same-arch Linux ELF natively. On
+# macOS arm64 the arch matches but the OS does not, so QEMU is still needed.
+case "$(uname -s)" in
+  Linux*) HOST_OS="linux" ;;
+  Darwin*) HOST_OS="darwin" ;;
+  *) HOST_OS="other" ;;
+esac
+
 cat > "$OUT.pli" <<'EOF'
   qemu_cross: proc options(main);
      put skip list('PASS qemu_cross');
@@ -27,10 +35,10 @@ case "$(uname -m)" in
   *) HOST_ARCH="" ;;
 esac
 
-# QEMU static binary per arch; empty = native (host arch, no QEMU needed).
+# QEMU static binary per arch; empty = native (Linux host arch, no QEMU needed).
 qemu_for_arch() {
   arch=$1
-  [ "$arch" = "$HOST_ARCH" ] && { echo ""; return; }
+  [ "$HOST_OS" = "linux" ] && [ "$arch" = "$HOST_ARCH" ] && { echo ""; return; }
   case "$arch" in
     x86_64) echo "qemu-x86_64-static" ;;
     aarch64) echo "qemu-aarch64-static" ;;

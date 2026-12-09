@@ -37,10 +37,12 @@ jobs:
         run: tests/driver/qemu_cross.sh
       - name: Smoke test native (x86_64 musl)
         run: |
+          mkdir -p examples/out
           ./build/cmake/pli --triple x86_64-unknown-linux-musl examples/smoke_test.pli -o examples/out/smoke_test_x86_64 || exit 1
           examples/out/smoke_test_x86_64 | grep -q "PASS smoke test" || exit 1
       - name: Smoke test cross (aarch64 musl under QEMU)
         run: |
+          mkdir -p examples/out
           ./build/cmake/pli --triple aarch64-unknown-linux-musl examples/smoke_test.pli -o examples/out/smoke_test_aarch64 2>examples/out/smoke_aarch64.err || true
            if grep -qi "no embedded" examples/out/smoke_aarch64.err; then
              echo "SKIP: aarch64 smoke test (no embedded platform runtime bitcode)"

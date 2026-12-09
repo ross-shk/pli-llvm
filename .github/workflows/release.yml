@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# CI: build release binaries for macOS (ARM64), Linux (x86_64 + ARM64) and Windows on tag push, then publish.
+# CI: build release binaries for macOS ARM64, Linux x86_64/AArch64/RISC-V64,
+# and Windows x86_64/ARM64 on tag push, then publish.
 name: release
 
 on:
@@ -28,7 +29,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
         include:
           - os: ubuntu-latest
             asset: pli-linux-x86_64
@@ -36,6 +36,11 @@ jobs:
           - os: ubuntu-24.04-arm
             asset: pli-linux-aarch64
             platdir: linux-aarch64
+          # Cross-compile on x86_64 Ubuntu; hosted RISC-V runners are not
+          # available. QEMU below runs the compiler and its test programs.
+          - os: ubuntu-latest
+            asset: pli-linux-riscv64
+            platdir: linux-riscv64
           - os: macos-latest
             asset: pli-darwin-arm64
             platdir: darwin-arm64
@@ -49,6 +54,10 @@ jobs:
             asset: pli-windows-arm64
             platdir: windows-arm64
     runs-on: ${{ matrix.os }}
+    env:
+      # Explicit stash platform: uname/PROCESSOR_* can report x64 under
+      # emulation on Windows ARM64 and fetch the wrong toolchain.
+      PLI_DEPS_PLATFORM: ${{ matrix.platdir }}
 
     steps:
       # Dispatch rebuilds must use the requested tag, not the dispatch branch.
@@ -62,31 +71,56 @@ jobs:
           LLVM_MAJOR=$(awk -F= '/^LLVM_VER=/{split($2,a,"."); print a[1]; exit}' scripts/llvm_static.pins)
           echo "LLVM_MAJOR=$LLVM_MAJOR" >> "$GITHUB_ENV"
           sudo apt-get update && sudo apt-get install -y wget gnupg lsb-release musl-dev zstd
-          # The static-musl -static link of pli itself needs the gcc crt files
-          # (crtbeginT.o, ...), which clang looks for under
-          # /usr/lib/gcc/<arch>-linux-musl/ — symlink the GNU toolchain dir.
-          if [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
-            sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
-            sudo ln -sf /usr/lib/gcc/aarch64-linux-gnu /usr/lib/gcc/aarch64-linux-musl
-          elif [ "$(uname -m)" = "riscv64" ]; then
-            # apt.llvm.org publishes no riscv64 packages: Ubuntu's own clang
-            # is the host compiler, and the pinned stash below supplies the
-            # LLVM 23 libraries and the bitcode-generation tools. musl-dev
-            # already installed above provides /usr/lib/riscv64-linux-musl.
-            sudo apt-get install -y clang lld ninja-build cmake python3 git gcc
-            sudo ln -sf /usr/lib/gcc/riscv64-linux-gnu /usr/lib/gcc/riscv64-linux-musl
-          else
-            sudo apt-get install -y musl-tools
-          fi
-          if [ "$(uname -m)" != "riscv64" ]; then
-            wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-            echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/$(. /etc/os-release && echo $VERSION_CODENAME)/ llvm-toolchain-$(. /etc/os-release && echo $VERSION_CODENAME)-$LLVM_MAJOR main" | sudo tee /etc/apt/sources.list.d/llvm.list
-            sudo apt-get update
-            sudo apt-get install -y clang-$LLVM_MAJOR lld-$LLVM_MAJOR llvm-$LLVM_MAJOR llvm-$LLVM_MAJOR-dev libclang-$LLVM_MAJOR-dev liblld-$LLVM_MAJOR-dev libpolly-$LLVM_MAJOR-dev libclang-rt-$LLVM_MAJOR-dev ninja-build cmake python3 git
-            sudo ln -sf /usr/bin/clang-$LLVM_MAJOR /usr/bin/clang && sudo ln -sf /usr/bin/clang++-$LLVM_MAJOR /usr/bin/clang++
-          fi
+          # Select target support from the matrix, never from the build host.
+          # The static-musl link needs GCC crt files under the musl arch name.
+          case "${{ matrix.platdir }}" in
+            linux-aarch64)
+              sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
+              sudo ln -sf /usr/lib/gcc/aarch64-linux-gnu /usr/lib/gcc/aarch64-linux-musl
+              ;;
+            linux-riscv64)
+              sudo apt-get install -y musl-tools gcc-riscv64-linux-gnu g++-riscv64-linux-gnu \
+                binutils-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user-static binfmt-support
+              sudo mkdir -p /usr/lib/gcc
+              sudo ln -sf /usr/lib/gcc-cross/riscv64-linux-gnu /usr/lib/gcc/riscv64-linux-musl
+              ;;
+            *)
+              sudo apt-get install -y musl-tools
+              ;;
+          esac
+          wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/$(. /etc/os-release && echo $VERSION_CODENAME)/ llvm-toolchain-$(. /etc/os-release && echo $VERSION_CODENAME)-$LLVM_MAJOR main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y clang-$LLVM_MAJOR lld-$LLVM_MAJOR llvm-$LLVM_MAJOR llvm-$LLVM_MAJOR-dev libclang-$LLVM_MAJOR-dev liblld-$LLVM_MAJOR-dev libpolly-$LLVM_MAJOR-dev libclang-rt-$LLVM_MAJOR-dev ninja-build cmake python3 git
+          sudo ln -sf /usr/bin/clang-$LLVM_MAJOR /usr/bin/clang && sudo ln -sf /usr/bin/clang++-$LLVM_MAJOR /usr/bin/clang++
           sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps"
-          echo "$HOME/pli-deps/bin" >> "$GITHUB_PATH"
+          # A target-architecture stash must not shadow native clang on PATH.
+          if [ "${{ matrix.platdir }}" != "linux-riscv64" ]; then
+            echo "$HOME/pli-deps/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Prepare RISC-V host tools and musl sysroot
+        if: matrix.platdir == 'linux-riscv64'
+        run: |
+          # Native executables generate bitcode; the target stash supplies only
+          # libraries and headers. Build the same musl version as the vendored
+          # RISC-V link sysroot, with its integrity pinned independently.
+          PLI_DEPS_PLATFORM=linux-x86_64 sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps-native"
+          MUSL_SHA256=7a35eae33d5372a7c0da1188de798726f68825513b7ae3ebe97aaaa52114f039
+          curl -fLsS --retry 3 -o musl-1.2.4.tar.gz https://musl.libc.org/releases/musl-1.2.4.tar.gz
+          printf '%s  %s\n' "$MUSL_SHA256" musl-1.2.4.tar.gz | sha256sum -c -
+          tar -xzf musl-1.2.4.tar.gz
+          (cd musl-1.2.4 && \
+            CC=riscv64-linux-gnu-gcc ./configure --prefix="$HOME/pli-musl-riscv64" \
+              --target=riscv64-linux-gnu --disable-shared && \
+            make -j$(nproc) && make install)
+          mkdir -p build
+          cat > build/riscv64-test-clang <<EOF
+          #!/bin/sh
+          exec "$HOME/pli-deps-native/bin/clang" --target=riscv64-linux-musl \
+            --gcc-toolchain=/usr --sysroot="$HOME/pli-musl-riscv64" -static "\$@"
+          EOF
+          chmod +x build/riscv64-test-clang
 
       - name: Fetch static LLVM stash (macOS)
         if: runner.os == 'macOS'
@@ -99,14 +133,12 @@ jobs:
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $installPath) { throw "Visual Studio 2022 not found" }
-          # Force a consistent x64 MSVC environment. clang-cl defaults to x64
-          # test executables; linking them against ARM64 libs (or vice versa)
-          # makes lld-link reject "machine type arm64 conflicts with x64".
-          # Target architecture for cross-compiles is set by CMake flags, not by
-          # the vsvars architecture.
-          $arch = 'x64'
+          $installPath = & $vswhere -latest -products * -property installationPath
+          if (-not $installPath) { throw "Visual Studio not found" }
+          # Match the MSVC toolset to the target: the windows-arm64 release
+          # links against ARM64 libs, windows-x86_64 against x64. Mismatched
+          # vsvars/env sets make lld-link reject the machine type.
+          $arch = if ('${{ matrix.platdir }}' -eq 'windows-arm64') { 'arm64' } else { 'x64' }
           $vcvars = Join-Path $installPath "VC\Auxiliary\Build\vcvarsall.bat"
           Write-Host "Using VS: $installPath"
           Write-Host "Arch: $arch"
@@ -148,6 +180,17 @@ jobs:
           sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps"
           echo "$(cygpath -w "$HOME/pli-deps/bin")" >> "$GITHUB_PATH"
 
+      - name: Assert native toolchain (Windows ARM64)
+        if: matrix.platdir == 'windows-arm64'
+        run: |
+          # A windows-x86_64 stash would still "work" under emulation but ships
+          # an x64 compiler in the ARM64 artifact; fail before the build.
+          triple=$("$HOME/pli-deps/bin/clang.exe" -print-target-triple)
+          case "$triple" in
+            aarch64*) echo "native clang triple: $triple" ;;
+            *) echo "::error::expected an aarch64 clang, got: $triple"; exit 1 ;;
+          esac
+
       - name: Install ninja (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -184,6 +227,18 @@ jobs:
           # carry its checksums (scripts/llvm_static.pins).
           if [ "${{ runner.os }}" = "Windows" ]; then
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DPLI_ZSTD_ROOT="$HOME/pli-deps" -DPLI_ZLIB_ROOT="$ZLIB_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
+          elif [ "${{ matrix.platdir }}" = "linux-riscv64" ]; then
+            cmake -G Ninja -S . -B build/cmake \
+              -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" \
+              -DPLI_HOST_LLVM_TOOLS_DIR="$HOME/pli-deps-native/bin" \
+              -DPLI_MUSL_ROOT="$HOME/pli-musl-riscv64" \
+              -DPLI_GCC_TOOLCHAIN=/usr \
+              -DPLI_TEST_CLANG="$PWD/build/riscv64-test-clang" \
+              -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 \
+              -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+              -DCMAKE_C_COMPILER_TARGET=riscv64-linux-musl \
+              -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-musl \
+              -DCMAKE_BUILD_TYPE=Release -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           else
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           fi
@@ -196,18 +251,30 @@ jobs:
             cmake --build build/cmake -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
           fi
 
+      - name: Enable RISC-V test execution (QEMU binfmt)
+        if: matrix.platdir == 'linux-riscv64'
+        run: |
+          sudo update-binfmts --enable qemu-riscv64
+          qemu-riscv64-static ./build/cmake/pli version
+          # The unmodified runner also executes emitted RISC-V programs directly.
+          ./build/cmake/pli version
+
       # A red suite blocks the release: a tag can point at any commit, so the
       # pull-request gate in build.yml is not enough (A5).
       - name: Test
+        env:
+          # Release builds intentionally allow stale Darwin blobs (configure
+          # uses the same switch); blob_manifest mirrors it and skips.
+          PLI_ALLOW_STALE_DARWIN_RUNTIME: "ON"
         run: |
           # --output-on-failure: ctest captures the runner's stdout, so without
           # it a red suite reports only "pli-tests (Failed)" and the failing
           # test names never reach the log.
-           if [ "${{ runner.os }}" = "Windows" ]; then
-             ctest --test-dir build/cmake -j$NUMBER_OF_PROCESSORS --output-on-failure -E blob_manifest
-           else
-             ctest --test-dir build/cmake -j$(nproc 2>/dev/null || sysctl -n hw.ncpu) --output-on-failure -E blob_manifest
-           fi
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            ctest --test-dir build/cmake -j$NUMBER_OF_PROCESSORS --output-on-failure
+          else
+            ctest --test-dir build/cmake -j$(nproc 2>/dev/null || sysctl -n hw.ncpu) --output-on-failure
+          fi
 
       - name: Strip, assert static, and pack (Unix)
         if: runner.os != 'Windows'
@@ -219,7 +286,11 @@ jobs:
           # set. The embed holds the target arch from
           # platform/linux-musl/<arch>/ (checked in for x86_64, aarch64, and
           # riscv64).
-          strip -o build/cmake/pli.stripped build/cmake/pli
+          if [ "${{ matrix.platdir }}" = "linux-riscv64" ]; then
+            "$HOME/pli-deps-native/bin/llvm-strip" -o build/cmake/pli.stripped build/cmake/pli
+          else
+            strip -o build/cmake/pli.stripped build/cmake/pli
+          fi
           mkdir -p ${{ matrix.platdir }}
           cp build/cmake/pli.stripped ${{ matrix.platdir }}/pli
           sh scripts/bundle_standalone.sh --assert-static ${{ matrix.platdir }}/pli
@@ -253,10 +324,14 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           printf ' smoke: proc options(main);\n   put list('"'"'ok'"'"');\n   end smoke;\n' > /tmp/smoke.pli
-          ./${{ matrix.platdir }}/pli /tmp/smoke.pli -o /tmp/smoke && /tmp/smoke
+          RUNNER=
+          if [ "${{ matrix.platdir }}" = "linux-riscv64" ]; then
+            RUNNER=qemu-riscv64-static
+          fi
+          $RUNNER ./${{ matrix.platdir }}/pli /tmp/smoke.pli -o /tmp/smoke && $RUNNER /tmp/smoke
           # Self-containment proof (ADR-227): a bogus sysroot must not break
           # the link — the embedded sysroot wins over the host recipe.
-          PLI_SYSROOT=/nonexistent-pli-test ./${{ matrix.platdir }}/pli /tmp/smoke.pli -o /tmp/smoke2 && /tmp/smoke2
+          PLI_SYSROOT=/nonexistent-pli-test $RUNNER ./${{ matrix.platdir }}/pli /tmp/smoke.pli -o /tmp/smoke2 && $RUNNER /tmp/smoke2
 
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'

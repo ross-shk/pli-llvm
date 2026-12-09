@@ -15156,3 +15156,66 @@ counterpart, and the divergence would have been invisible until a deep fiber
 frame hit `__chkstk` against a stale limit. Cross-building the LLVM stash
 for riscv64 from x86_64: workable via `LLVM_NATIVE_TOOL_DIR`, but brittle
 (`llvm-min-tblgen` exec-format failures); the native RISE runner is simpler.
+
+## ADR-409 — Arch-prefixed MinGW link sysroots; Windows ARM64 user links
+
+**Context.** ADR-227/ADR-395 embed one MinGW sysroot in `pli`, so user
+programs link with nothing installed except the OS. That sysroot (and the
+COFF recipe in `src/main.cpp`) was x86_64-only: `-m i386pep` was hardcoded
+and every vendored CRT/import library was COFF-x86-64. A native Windows
+ARM64 `pli` emits COFF-ARM64 objects; linking them against the x86_64 CRT
+fails, and Debian/Ubuntu's `mingw-w64` packages build no aarch64 target.
+This blocked the `windows-11-arm` release smoke test (ADR-408).
+
+**Decision.**
+
+- Store MinGW inputs per architecture, mirroring the musl layout:
+  `platform/windows-mingw/x86_64/` (unchanged Debian mingw-w64 11.0.1 set)
+  and `platform/windows-mingw/aarch64/` (llvm-mingw 20261202 ucrt sysroot).
+  The logical paths embedded in `pli` are `x86_64/<file>` and
+  `aarch64/<file>`; the driver picks the prefix from the target triple's
+  architecture.
+- The aarch64 `libgcc.a` slot holds llvm-mingw's
+  `libclang_rt.builtins-aarch64.a` (the MinGW link recipe's helper-archive
+  name is fixed). It provides `__chkstk`, so aarch64 needs no vendored
+  `chkstk.o`; x86_64 keeps its GNU-named thunk. `gs_stubs.o` is generated
+  for both arches from `gs_stubs.c`, and aarch64's `fltused.o` from
+  `fltused.c`, by the pinned clang targeting `windows-gnu` (no system
+  headers required) instead of the host's clang-cl, so a build on either
+  Windows arch still embeds both.
+- The COFF link selects lld's machine type from the triple: `arm64pe` for
+  aarch64, `i386pep` otherwise, and passes the arch-prefixed sysroot files.
+- Because no hosted RISC-V64 runner is available, ADR-408's preferred native
+  RISE runner is not used: the `linux-riscv64` LLVM stash and release leg
+  are cross/native builds on the existing Ubuntu runners (the release matrix
+  keeps only hosts GitHub provides).
+
+**Consequences.** One `pli` build embeds both Windows architectures' link
+inputs and picks the matching set from the target triple; the embedded
+sysroot grows by about 12 MB. A Windows host still embeds only its native
+platform runtime blob (the cross target's headers are absent), so cross-arch
+user links remain a Linux/CI-host capability, as before. A user-provided
+`-sysroot` directory now needs the same `x86_64/`/`aarch64/` subdirectories
+as the embedded set. Existing x86_64 Windows output is unchanged (same
+files, different logical prefix).
+
+**Rejected.** An MSVC `link.exe` path for the ARM64 host: it would need the
+Visual Studio/SDK libraries on every user machine and break the
+single-binary invariant (ADR-227). Using llvm-mingw's clang driver as the
+linker: ADR-225 requires the in-process lld link.
+
+
+## ADR-410 — Split host tools from target libraries for RISC-V releases
+
+**Context.** GitHub provides no hosted RISC-V64 runner. A RISC-V LLVM stash contains libraries and headers needed by `pli`, but its clang, llvm-link, and TableGen executables cannot run on the x86_64 build host. The first cross-stash attempt also assumed the installed x86_64 stash contained TableGen utilities; utility installation is disabled, so LLVM fell back to a target `llvm-min-tblgen` and failed with `Exec format error`.
+
+**Decision.**
+
+- Build `llvm-min-tblgen`, `llvm-tblgen`, and `clang-tblgen` from the same pinned LLVM sources with the native host compiler before cross-building the RISC-V stash. Point `LLVM_NATIVE_TOOL_DIR` at these tools, never at target executables or optional stash utilities.
+- Keep `PLI_LLVM_STATIC_PREFIX` as the target library/header prefix and add `PLI_HOST_LLVM_TOOLS_DIR` for native build-time clang and llvm-link. `PLI_TEST_CLANG` independently selects the target-aware clang wrapper used by tests; `PLI_GCC_TOOLCHAIN` selects the cross GCC installation.
+- Build the RISC-V release on `ubuntu-latest` against a checksum-pinned musl 1.2.4 sysroot and the RISC-V static LLVM stash. Use the existing x86_64 stash for build-time tools.
+- Enable QEMU user-mode binfmt for the unmodified CTest runner, which must execute both `pli` and emitted programs. Package with native llvm-strip and run the release smoke checks explicitly through `qemu-riscv64-static`.
+
+**Consequences.** The release matrix produces all six planned executables without a RISC-V runner. Native builds retain their existing defaults, and no portable source gains host-specific preprocessor branches.
+
+**Rejected.** Executing target TableGen through an ad hoc alias: the required executable is absent from the installed stash and does not solve the other host-tool mismatches. Replacing the release suite with emit-only checks: it would not validate the RISC-V compiler, runtime, or emitted executables.

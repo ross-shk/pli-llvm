@@ -114,7 +114,14 @@ if(PLI_LLVM_STATIC_PREFIX)
 endif()
 find_package(Clang REQUIRED CONFIG)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Target libraries and build-time tools differ when cross-compiling. Native
+# builds keep LLVM's tools; cross builds select an executable host tool prefix.
+set(PLI_HOST_LLVM_TOOLS_DIR "${LLVM_TOOLS_BINARY_DIR}" CACHE PATH
+  "Directory containing native clang and llvm-link executables")
+set(PLI_TEST_CLANG "${PLI_HOST_LLVM_TOOLS_DIR}/clang${CMAKE_HOST_EXECUTABLE_SUFFIX}" CACHE FILEPATH
+  "C compiler used by the test suite (a target wrapper when cross-compiling)")
 message(STATUS "Using LLVM ${LLVM_PACKAGE_VERSION} from ${LLVM_DIR}")
+message(STATUS "Host LLVM tools: ${PLI_HOST_LLVM_TOOLS_DIR}")
 
 if(PLI_ENABLE_MLIR)
   find_package(MLIR REQUIRED CONFIG)
@@ -215,34 +222,10 @@ set(RT_PORTABLE_SRCS
   runtime/rt_input.c runtime/rt_fbroker.c
   runtime/rt_sched.c
   runtime/rt_crypto.c runtime/rt_encoding.c runtime/rt_datetime.c)
-# Platform selection by host (CMAKE_SYSTEM_NAME / CMAKE_SYSTEM_PROCESSOR).
-if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-  set(RT_PLAT_C "runtime/platform/windows/rt_plat.c")
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
-    set(RT_FIBER_ASM_C "runtime/platform/windows/x86_64/rt_fiber_asm.c")
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64|arm64")
-    set(RT_FIBER_ASM_C "runtime/platform/windows/aarch64/rt_fiber_asm.c")
-  else()
-    message(WARNING "pli: no fiber backend for Windows/${CMAKE_SYSTEM_PROCESSOR}; tasking falls back to the OS-thread model")
-    set(RT_FIBER_ASM_C "runtime/platform/unsupported/rt_fiber_asm.c")
-  endif()
-else()
-  set(RT_PLAT_C "runtime/platform/posix/rt_plat.c")
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64|arm64")
-    set(RT_FIBER_ASM_C "runtime/platform/posix/aarch64/rt_fiber_asm.c")
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
-    set(RT_FIBER_ASM_C "runtime/platform/posix/x86_64/rt_fiber_asm.c")
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
-    set(RT_FIBER_ASM_C "runtime/platform/posix/riscv64/rt_fiber_asm.c")
-  else()
-    message(WARNING "pli: no fiber backend for ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}; tasking falls back to the OS-thread model")
-    set(RT_FIBER_ASM_C "runtime/platform/unsupported/rt_fiber_asm.c")
-  endif()
-endif()
-set(RT_PLATFORM_SRCS
-  ${RT_PLAT_C}
-  ${RT_FIBER_ASM_C})
-set(RT_SRCS ${RT_PORTABLE_SRCS} ${RT_PLATFORM_SRCS})
+# Platform TU + fiber backend are selected below from PLI_TARGET_TRIPLE, after
+# the toolchain has reported it: the bitcode is compiled for that triple, so
+# the assembly must match the triple, not a host guess (on Windows ARM64 an
+# x64 clang stash reports x86_64 while CMAKE_SYSTEM_PROCESSOR says ARM64).
 # Bitcode embeds must rebuild when any runtime header changes (the .c TUs
 # all include pli_rt.h -> pli_rt_state.h -> pli_rt_plat.h; without this a
 # header-only fix leaves stale .bc embedded in the binary).
@@ -444,13 +427,42 @@ if(NOT PLI_TARGET_TRIPLE)
     endif()
   else()
     execute_process(
-      COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -print-effective-triple
+      COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -print-effective-triple
       OUTPUT_VARIABLE PLI_HOST_TRIPLE
       OUTPUT_STRIP_TRAILING_WHITESPACE)
     set(PLI_TARGET_TRIPLE ${PLI_HOST_TRIPLE})
   endif()
 endif()
 message(STATUS "Target triple for bitcode: ${PLI_TARGET_TRIPLE}")
+
+# Platform runtime sources follow the target triple (see note above).
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(RT_PLAT_C "runtime/platform/windows/rt_plat.c")
+  if(PLI_TARGET_TRIPLE MATCHES "^x86_64|^amd64")
+    set(RT_FIBER_ASM_C "runtime/platform/windows/x86_64/rt_fiber_asm.c")
+  elseif(PLI_TARGET_TRIPLE MATCHES "^aarch64|^arm64")
+    set(RT_FIBER_ASM_C "runtime/platform/windows/aarch64/rt_fiber_asm.c")
+  else()
+    message(WARNING "pli: no fiber backend for Windows/${PLI_TARGET_TRIPLE}; tasking falls back to the OS-thread model")
+    set(RT_FIBER_ASM_C "runtime/platform/unsupported/rt_fiber_asm.c")
+  endif()
+else()
+  set(RT_PLAT_C "runtime/platform/posix/rt_plat.c")
+  if(PLI_TARGET_TRIPLE MATCHES "^aarch64|^arm64")
+    set(RT_FIBER_ASM_C "runtime/platform/posix/aarch64/rt_fiber_asm.c")
+  elseif(PLI_TARGET_TRIPLE MATCHES "^x86_64|^amd64")
+    set(RT_FIBER_ASM_C "runtime/platform/posix/x86_64/rt_fiber_asm.c")
+  elseif(PLI_TARGET_TRIPLE MATCHES "^riscv64")
+    set(RT_FIBER_ASM_C "runtime/platform/posix/riscv64/rt_fiber_asm.c")
+  else()
+    message(WARNING "pli: no fiber backend for ${CMAKE_SYSTEM_NAME}/${PLI_TARGET_TRIPLE}; tasking falls back to the OS-thread model")
+    set(RT_FIBER_ASM_C "runtime/platform/unsupported/rt_fiber_asm.c")
+  endif()
+endif()
+set(RT_PLATFORM_SRCS
+  ${RT_PLAT_C}
+  ${RT_FIBER_ASM_C})
+set(RT_SRCS ${RT_PORTABLE_SRCS} ${RT_PLATFORM_SRCS})
 
 # Build-time sysroot for macOS: the host-triple runtime compile needs
 # -isysroot to find system headers (clang has no baked-in SDK). Probe stable
@@ -475,7 +487,7 @@ if(APPLE)
     endif()
     # A trivial link is the property the tests need from the SDK.
     execute_process(
-      COMMAND "${LLVM_TOOLS_BINARY_DIR}/clang" -isysroot "${_sdk}"
+      COMMAND "${PLI_HOST_LLVM_TOOLS_DIR}/clang" -isysroot "${_sdk}"
               "${CMAKE_BINARY_DIR}/_pli_sdk_probe.c"
               -o "${CMAKE_BINARY_DIR}/_pli_sdk_probe"
       RESULT_VARIABLE _pli_sdk_rc OUTPUT_QUIET ERROR_QUIET)
@@ -525,7 +537,7 @@ foreach(_cross_target IN ITEMS
         x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu riscv64-unknown-linux-gnu
         x86_64-pc-windows-gnu aarch64-pc-windows-gnu)
   execute_process(
-    COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -target ${_cross_target} -c ${_cross_probe_src}
+    COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -target ${_cross_target} -c ${_cross_probe_src}
             -o ${CMAKE_BINARY_DIR}/_cross_probe_${_cross_target}.o
     RESULT_VARIABLE _cross_rc OUTPUT_QUIET ERROR_QUIET)
   if(_cross_rc EQUAL 0)
@@ -626,6 +638,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # PLI_MUSL_ROOT: optional override for a non-standard musl sysroot prefix
   # (must contain lib/libc.a and include/). Auto-detect Debian/Ubuntu layout.
   set(PLI_MUSL_ROOT "" CACHE PATH "musl sysroot prefix for static-musl Linux builds")
+  set(PLI_GCC_TOOLCHAIN "" CACHE PATH "Optional GCC installation prefix for cross builds")
+  set(_pli_gcc_toolchain_flag "")
+  if(PLI_GCC_TOOLCHAIN)
+    set(_pli_gcc_toolchain_flag "--gcc-toolchain=${PLI_GCC_TOOLCHAIN}")
+  endif()
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     set(_musl_arch "aarch64")
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
@@ -652,13 +669,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "No musl libc.a found. Install musl-dev (provides /usr/lib/x86_64-linux-musl/libc.a) or set PLI_MUSL_ROOT.")
   endif()
   if(PLI_MUSL_ROOT)
-    target_compile_options(pli PRIVATE --target=${_musl_arch}-linux-musl --sysroot=${PLI_MUSL_ROOT})
-    target_link_options(pli PRIVATE --target=${_musl_arch}-linux-musl --sysroot=${PLI_MUSL_ROOT} -static)
+    target_compile_options(pli PRIVATE --target=${_musl_arch}-linux-musl ${_pli_gcc_toolchain_flag} --sysroot=${PLI_MUSL_ROOT})
+    target_link_options(pli PRIVATE --target=${_musl_arch}-linux-musl ${_pli_gcc_toolchain_flag} --sysroot=${PLI_MUSL_ROOT} -static)
     # Propagate sysroot to runtime bitcode compilation so musl headers are found.
     set(PLI_HOST_SYSROOT_FLAG "--sysroot=${PLI_MUSL_ROOT}")
   else()
-    target_compile_options(pli PRIVATE --target=${_musl_arch}-linux-musl)
-    target_link_options(pli PRIVATE --target=${_musl_arch}-linux-musl -static)
+    target_compile_options(pli PRIVATE --target=${_musl_arch}-linux-musl ${_pli_gcc_toolchain_flag})
+    target_link_options(pli PRIVATE --target=${_musl_arch}-linux-musl ${_pli_gcc_toolchain_flag} -static)
   endif()
   message(STATUS "pli: static-musl Linux build (musl libc: ${_musl_libc})")
 endif()
@@ -1093,7 +1110,7 @@ foreach(target ${PLI_TARGETS})
   set(_cross_test_src ${CMAKE_BINARY_DIR}/_cross_test_${target}.c)
   file(WRITE ${_cross_test_src} "#include <stdio.h>\nint main(void){return 0;}\n")
   execute_process(
-    COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -target ${target} -c ${_cross_test_src}
+    COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -target ${target} -c ${_cross_test_src}
             -o ${CMAKE_BINARY_DIR}/_cross_test_${target}.o
     RESULT_VARIABLE _cross_rc
     OUTPUT_QUIET ERROR_QUIET)
@@ -1154,7 +1171,7 @@ foreach(target ${PLI_TARGETS})
       add_custom_command(
         OUTPUT ${TARGET_BC_DIR}/${base}.bc
         COMMAND ${CMAKE_COMMAND} -E make_directory ${TARGET_BC_DIR}
-        COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -emit-llvm -c ${CMAKE_SOURCE_DIR}/${src}
+        COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -emit-llvm -c ${CMAKE_SOURCE_DIR}/${src}
                 -DPLI_LLVM_VERSION="${LLVM_PACKAGE_VERSION}"
                 -I${CMAKE_SOURCE_DIR}/runtime
                 -O2
@@ -1169,7 +1186,7 @@ foreach(target ${PLI_TARGETS})
     endforeach()
     add_custom_command(
       OUTPUT ${TARGET_BC_DIR}/pli_rtplat.bc
-      COMMAND ${LLVM_TOOLS_BINARY_DIR}/llvm-link ${TARGET_PLAT_BCS} -o ${TARGET_BC_DIR}/pli_rtplat.bc
+      COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/llvm-link ${TARGET_PLAT_BCS} -o ${TARGET_BC_DIR}/pli_rtplat.bc
       DEPENDS ${TARGET_PLAT_BCS})
   endif()
   add_custom_command(
@@ -1193,7 +1210,7 @@ foreach(src ${RT_PORTABLE_SRCS})
   add_custom_command(
     OUTPUT ${DEFAULT_BC_DIR}/${base}.bc
       COMMAND ${CMAKE_COMMAND} -E make_directory ${DEFAULT_BC_DIR}
-        COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -emit-llvm -c ${CMAKE_SOURCE_DIR}/${src}
+        COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -emit-llvm -c ${CMAKE_SOURCE_DIR}/${src}
             -DPLI_LLVM_VERSION="${LLVM_PACKAGE_VERSION}"
             -I${CMAKE_SOURCE_DIR}/runtime
             -O2
@@ -1213,7 +1230,7 @@ foreach(src ${RT_PLATFORM_SRCS})
   add_custom_command(
     OUTPUT ${DEFAULT_BC_DIR}/${base}.bc
       COMMAND ${CMAKE_COMMAND} -E make_directory ${DEFAULT_BC_DIR}
-        COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -emit-llvm -c ${CMAKE_SOURCE_DIR}/${src}
+        COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -emit-llvm -c ${CMAKE_SOURCE_DIR}/${src}
             -DPLI_LLVM_VERSION="${LLVM_PACKAGE_VERSION}"
             -I${CMAKE_SOURCE_DIR}/runtime
             -O2
@@ -1229,11 +1246,11 @@ foreach(src ${RT_PLATFORM_SRCS})
 endforeach()
 add_custom_command(
   OUTPUT ${DEFAULT_BC_DIR}/pli_runtime.bc
-  COMMAND ${LLVM_TOOLS_BINARY_DIR}/llvm-link ${DEFAULT_RT_BCS} -o ${DEFAULT_BC_DIR}/pli_runtime.bc
+  COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/llvm-link ${DEFAULT_RT_BCS} -o ${DEFAULT_BC_DIR}/pli_runtime.bc
   DEPENDS ${DEFAULT_RT_BCS})
 add_custom_command(
   OUTPUT ${DEFAULT_BC_DIR}/pli_rtplat.bc
-  COMMAND ${LLVM_TOOLS_BINARY_DIR}/llvm-link ${DEFAULT_PLAT_BCS} -o ${DEFAULT_BC_DIR}/pli_rtplat.bc
+  COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/llvm-link ${DEFAULT_PLAT_BCS} -o ${DEFAULT_BC_DIR}/pli_rtplat.bc
   DEPENDS ${DEFAULT_PLAT_BCS})
 add_custom_command(
   OUTPUT ${CMAKE_BINARY_DIR}/embedded_runtime.inc
@@ -1251,35 +1268,31 @@ add_custom_command(
 add_custom_target(embedded_runtime_inc_default DEPENDS ${CMAKE_BINARY_DIR}/embedded_runtime.inc ${CMAKE_BINARY_DIR}/embedded_rtplat.inc)
 add_dependencies(pli embedded_runtime_inc_default)
 
-# gs_stubs.o satisfies compiler-rt's __security_cookie references in Windows
-# user-program links. Generate it on every host that can link COFF: clang-cl
-# /Zl on Windows (no MinGW headers needed), the cross clang otherwise. A
-# Linux/macOS build with the Windows platform blob must embed it too, or the
-# MinGW link recipe reports an incomplete sysroot (ADR-395).
-if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
-  set(PLI_GENERATE_GS_STUBS ON)
-  add_custom_command(
-    OUTPUT ${CMAKE_BINARY_DIR}/gs_stubs.o
-    COMMAND ${CMAKE_C_COMPILER} /Zl /c ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
-            /Fo${CMAKE_BINARY_DIR}/gs_stubs.o
-    DEPENDS ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
-    COMMENT "Compiling GS cookie stubs")
-elseif(PLI_HAVE_WINDOWS_X86_64_RUNTIME)
-  set(PLI_GENERATE_GS_STUBS ON)
-  add_custom_command(
-    OUTPUT ${CMAKE_BINARY_DIR}/gs_stubs.o
-    COMMAND ${LLVM_TOOLS_BINARY_DIR}/clang -target x86_64-pc-windows-gnu -c
-            ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
-            -o ${CMAKE_BINARY_DIR}/gs_stubs.o
-    DEPENDS ${CMAKE_SOURCE_DIR}/platform/windows-mingw/gs_stubs.c
-    COMMENT "Compiling GS cookie stubs (windows-gnu)")
-else()
-  set(PLI_GENERATE_GS_STUBS OFF)
-endif()
-if(PLI_GENERATE_GS_STUBS)
-  add_custom_target(gs_stubs_target DEPENDS ${CMAKE_BINARY_DIR}/gs_stubs.o)
-  add_dependencies(pli gs_stubs_target)
-endif()
+# MinGW link stubs for each embedded COFF arch (ADR-409). `gs_stubs.c`
+# satisfies compiler-rt's __security_cookie references; `fltused.c` provides
+# the _fltused word MSVC-ABI objects expect. Both are cross-compiled from the
+# vendored sources with the pinned clang targeting windows-gnu (no system
+# headers needed), so every host can produce them. x86_64 keeps the vendored
+# fltused.o built with mingw-w64 GCC; aarch64's fltused.o is generated here.
+set(PLI_MINGW_STUB_OUTPUTS "")
+foreach(_arch IN ITEMS x86_64 aarch64)
+  foreach(_stub IN ITEMS fltused gs_stubs)
+    if(_arch STREQUAL "x86_64" AND _stub STREQUAL "fltused")
+      continue()
+    endif()
+    set(_out "${CMAKE_BINARY_DIR}/mingw-stubs/${_arch}/${_stub}.o")
+    add_custom_command(
+      OUTPUT ${_out}
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/mingw-stubs/${_arch}"
+      COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -target ${_arch}-w64-windows-gnu -c
+              ${CMAKE_SOURCE_DIR}/platform/windows-mingw/${_stub}.c -o ${_out}
+      DEPENDS ${CMAKE_SOURCE_DIR}/platform/windows-mingw/${_stub}.c
+      COMMENT "Compiling ${_stub}.o for ${_arch}-w64-windows-gnu")
+    list(APPEND PLI_MINGW_STUB_OUTPUTS ${_out})
+  endforeach()
+endforeach()
+add_custom_target(mingw_stubs_target DEPENDS ${PLI_MINGW_STUB_OUTPUTS})
+add_dependencies(pli mingw_stubs_target)
 
 # Embedded link sysroots (ADR-227/ADR-395: single-binary cross compiler).
 # All three OS families' link sysroots are embedded in every build:
@@ -1287,8 +1300,9 @@ endif()
 #   mingw (COFF) under platform/windows-mingw/
 #   .tbd stubs (MachO) under platform/darwin-sdk/
 # Musl logical paths are arch-prefixed (x86_64/crt1.o, aarch64/crt1.o, ...);
-# mingw and sdk use bare logical paths. Missing files are skipped with a
-# warning; user links then fail with a clear diagnostic.
+# mingw is arch-prefixed the same way; sdk uses bare logical paths. Missing
+# files are skipped with a warning; user links then fail with a clear
+# diagnostic.
 set(PLI_SYSROOT_EMBED_ARGS "")
 set(PLI_SYSROOT_GEN_CPPS "")
 set(PLI_SYSROOT_ABS "")
@@ -1313,33 +1327,37 @@ foreach(_arch IN ITEMS x86_64 aarch64 riscv64)
   endforeach()
 endforeach()
 
-# Mingw.
-set(_mingw_dir "${CMAKE_SOURCE_DIR}/platform/windows-mingw")
-set(_mingw_files crt2.o crtbegin.o crtend.o fltused.o chkstk.o
-    libgcc.a libkernel32.a libmsvcrt.a libmingw32.a libmingwex.a
-    libmoldname.a libucrt.a libadvapi32.a libshell32.a libuser32.a
-    libws2_32.a)
-if(PLI_GENERATE_GS_STUBS)
-  list(APPEND _mingw_files gs_stubs.o)
-endif()
-foreach(f ${_mingw_files})
-  if(f STREQUAL "gs_stubs.o")
-    set(_src "${CMAKE_BINARY_DIR}/gs_stubs.o")
-  else()
-    set(_src "${_mingw_dir}/${f}")
+# Mingw: one arch-prefixed set per embedded COFF target (mirrors musl).
+# x86_64 comes from Debian mingw-w64 11.0.1; aarch64 from llvm-mingw
+# 20261202's ucrt sysroot (ADR-409), whose compiler-rt builtins archive is
+# vendored as libgcc.a and provides __chkstk, so aarch64 has no chkstk.o.
+foreach(_arch IN ITEMS x86_64 aarch64)
+  set(_mingw_dir "${CMAKE_SOURCE_DIR}/platform/windows-mingw/${_arch}")
+  set(_mingw_files crt2.o crtbegin.o crtend.o fltused.o
+      libgcc.a libkernel32.a libmsvcrt.a libmingw32.a libmingwex.a
+      libmoldname.a libucrt.a libadvapi32.a libshell32.a libuser32.a
+      libws2_32.a gs_stubs.o)
+  if(_arch STREQUAL "x86_64")
+    list(APPEND _mingw_files chkstk.o)
   endif()
-  # gs_stubs.o is build-generated (doesn't exist at configure time); always
-  # embed it when this build can generate it and make the embed command
-  # depend on it.
-  if(EXISTS "${_src}" OR (f STREQUAL "gs_stubs.o" AND PLI_GENERATE_GS_STUBS))
-    list(APPEND PLI_SYSROOT_EMBED_ARGS "${f}=${_src}")
-    list(APPEND PLI_SYSROOT_ABS "${_src}")
-    string(REGEX REPLACE "[^0-9A-Za-z]+" "_" _stem "${f}")
-    string(REGEX REPLACE "^_+|_+$" "" _stem "${_stem}")
-    list(APPEND PLI_SYSROOT_GEN_CPPS "${CMAKE_BINARY_DIR}/sysroot_embed/${_stem}.cpp")
-  else()
-    list(APPEND PLI_SYSROOT_MISSING "mingw/${f}")
-  endif()
+  foreach(f ${_mingw_files})
+    # Generated stubs (aarch64 fltused, both gs_stubs) live in the build tree.
+    if(f STREQUAL "gs_stubs.o" OR (f STREQUAL "fltused.o" AND _arch STREQUAL "aarch64"))
+      set(_src "${CMAKE_BINARY_DIR}/mingw-stubs/${_arch}/${f}")
+    else()
+      set(_src "${_mingw_dir}/${f}")
+    endif()
+    set(_logical "${_arch}/${f}")
+    if(EXISTS "${_src}" OR f STREQUAL "gs_stubs.o" OR f STREQUAL "fltused.o")
+      list(APPEND PLI_SYSROOT_EMBED_ARGS "${_logical}=${_src}")
+      list(APPEND PLI_SYSROOT_ABS "${_src}")
+      string(REGEX REPLACE "[^0-9A-Za-z]+" "_" _stem "${_logical}")
+      string(REGEX REPLACE "^_+|_+$" "" _stem "${_stem}")
+      list(APPEND PLI_SYSROOT_GEN_CPPS "${CMAKE_BINARY_DIR}/sysroot_embed/${_stem}.cpp")
+    else()
+      list(APPEND PLI_SYSROOT_MISSING "mingw/${_logical}")
+    endif()
+  endforeach()
 endforeach()
 
 # MachO .tbd stubs.
@@ -1372,11 +1390,9 @@ add_custom_command(
 add_custom_target(embedded_sysroot_inc
   DEPENDS ${CMAKE_BINARY_DIR}/embedded_sysroot.inc ${PLI_SYSROOT_GEN_CPPS})
 add_dependencies(pli embedded_sysroot_inc)
-# gs_stubs.o is build-generated; ensure it exists before the sysroot embed
-# command runs (gen_sysroot_embed.py reads it at gen time).
-if(PLI_GENERATE_GS_STUBS)
-  add_dependencies(embedded_sysroot_inc gs_stubs_target)
-endif()
+# Generated stubs are inputs to the sysroot embed command; ensure they exist
+# before gen_sysroot_embed.py reads them at generation time.
+add_dependencies(embedded_sysroot_inc mingw_stubs_target)
 target_sources(pli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/embedded_sysroot.cpp
                  ${PLI_SYSROOT_GEN_CPPS})
 
@@ -1450,7 +1466,7 @@ add_custom_command(
 enable_testing()
 add_test(NAME pli-tests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/run_tests.py)
-set(PLI_TEST_ENV "PLI=$<TARGET_FILE:pli>;CLANG=${LLVM_TOOLS_BINARY_DIR}/clang")
+set(PLI_TEST_ENV "PLI=$<TARGET_FILE:pli>;CLANG=${PLI_TEST_CLANG}")
 # The C-interop tests link with clang, which looks for compiler-rt builtins
 # in its resource dir; the hermetic stash keeps them under lib/windows, so
 # hand the file CMake resolved to the tests.
@@ -1473,11 +1489,11 @@ install(TARGETS pli
 # --- Quality gate: formatting, static analysis, warnings-as-errors ---------------
 # The clang tooling is sought from the same LLVM installation as the compiler.
 find_program(CLANG_FORMAT_BIN NAMES clang-format clang-format-${LLVM_VERSION_MAJOR}
-  HINTS ${LLVM_TOOLS_BINARY_DIR})
+  HINTS ${PLI_HOST_LLVM_TOOLS_DIR})
 find_program(CLANG_TIDY_BIN NAMES clang-tidy clang-tidy-${LLVM_VERSION_MAJOR}
-  HINTS ${LLVM_TOOLS_BINARY_DIR})
+  HINTS ${PLI_HOST_LLVM_TOOLS_DIR})
 find_program(SCAN_BUILD_BIN NAMES scan-build scan-build-py
-  HINTS ${LLVM_TOOLS_BINARY_DIR})
+  HINTS ${PLI_HOST_LLVM_TOOLS_DIR})
 
 # All project sources managed by clang-format / clang-tidy.
   set(ALL_CPP_SOURCES ${PLI_SOURCES} src/embedded_sysroot.cpp)
@@ -1560,7 +1576,7 @@ file(WRITE ${CMAKE_BINARY_DIR}/size_report.cmake
   "endif()\n")
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
   find_program(LLVM_OBJCOPY_BIN NAMES llvm-objcopy
-    HINTS ${CMAKE_PREFIX_PATH}/bin ${LLVM_TOOLS_BINARY_DIR})
+    HINTS ${CMAKE_PREFIX_PATH}/bin ${PLI_HOST_LLVM_TOOLS_DIR})
   if(LLVM_OBJCOPY_BIN)
     add_custom_target(size-report
       COMMAND ${LLVM_OBJCOPY_BIN} --strip-all -o ${CMAKE_BINARY_DIR}/pli.strip $<TARGET_FILE:pli>

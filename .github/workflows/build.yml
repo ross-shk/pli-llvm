@@ -39,7 +39,27 @@ jobs:
         run: brew install llvm lld ninja cmake
       - name: Set up MSVC env (Windows SDK only)
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -latest -products * -property installationPath
+          if (-not $installPath) { throw "Visual Studio not found" }
+          # Match the MSVC toolset to the runner architecture; target
+          # architecture for cross-compiles comes from CMake flags.
+          $arch = if ('${{ runner.arch }}' -eq 'ARM64') { 'arm64' } else { 'x64' }
+          $vcvars = Join-Path $installPath "VC\Auxiliary\Build\vcvarsall.bat"
+          Write-Host "Using VS: $installPath"
+          Write-Host "Arch: $arch"
+          $envLines = cmd /c "`"$vcvars`" $arch && set"
+          foreach ($line in $envLines) {
+            if ($line -match '^(.*?)=(.*)$') {
+              $name = $matches[1]
+              $value = $matches[2]
+              if ($name -in @('VCToolsVersion','VCToolsInstallDir','VSINSTALLDIR','WindowsSdkDir','WindowsSDKVersion','LIB','INCLUDE','PATH')) {
+                "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              }
+            }
+          }
       - name: Fetch static LLVM stash (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -102,23 +122,33 @@ jobs:
           else
             cmake --build build/cmake -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
           fi
-      # Windows-only: the mingw sysroot is the only set compiled at build time
-      # (gs_stubs.o, chkstk.o, ...) then embedded via gen_sysroot_embed.py. A
-      # build-generated file dropped from PLI_SYSROOT_FILES would silently
-      # produce an incomplete embedded set that only fails later at the Test
-      # (user-program link) stage. Assert the generated manifest here, right
-      # after the build, so seam regressions fail fast (scripts/check_sysroot_embed.py).
+      # Windows-only: the mingw sysroot has build-generated stubs (gs_stubs.o
+      # for both COFF arches, aarch64 fltused.o) that then get embedded via
+      # gen_sysroot_embed.py. A build-generated file dropped from
+      # PLI_SYSROOT_EMBED_ARGS would silently produce an incomplete embedded
+      # set that only fails later at the Test (user-program link) stage.
+      # Assert the generated manifest here, right after the build, so seam
+      # regressions fail fast (scripts/check_sysroot_embed.py).
       - name: Assert embedded sysroot complete (Windows)
         if: runner.os == 'Windows'
         run: |
-          # Expected set mirrors PLI_SYSROOT_FILES in CMakeLists.txt
-          # (Windows/x86_64: the 16 checked-in mingw files + build-generated
-          # gs_stubs.o). Keep these two lists in sync.
+          # Expected set mirrors the mingw entries built in CMakeLists.txt
+          # (ADR-409: arch-prefixed x86_64/ + aarch64/ sets; aarch64 fltused.o
+          # and both gs_stubs.o are build-generated; chkstk.o is x86_64-only).
+          # Keep these two lists in sync.
           python scripts/check_sysroot_embed.py build/cmake/embedded_sysroot.inc \
-            crt2.o crtbegin.o crtend.o fltused.o chkstk.o gs_stubs.o \
-            libgcc.a libkernel32.a libmsvcrt.a libmingw32.a libmingwex.a \
-            libmoldname.a libucrt.a libadvapi32.a libshell32.a libuser32.a \
-            libws2_32.a
+            x86_64/crt2.o x86_64/crtbegin.o x86_64/crtend.o x86_64/fltused.o \
+            x86_64/chkstk.o x86_64/gs_stubs.o \
+            x86_64/libgcc.a x86_64/libkernel32.a x86_64/libmsvcrt.a \
+            x86_64/libmingw32.a x86_64/libmingwex.a x86_64/libmoldname.a \
+            x86_64/libucrt.a x86_64/libadvapi32.a x86_64/libshell32.a \
+            x86_64/libuser32.a x86_64/libws2_32.a \
+            aarch64/crt2.o aarch64/crtbegin.o aarch64/crtend.o \
+            aarch64/fltused.o aarch64/gs_stubs.o \
+            aarch64/libgcc.a aarch64/libkernel32.a aarch64/libmsvcrt.a \
+            aarch64/libmingw32.a aarch64/libmingwex.a aarch64/libmoldname.a \
+            aarch64/libucrt.a aarch64/libadvapi32.a aarch64/libshell32.a \
+            aarch64/libuser32.a aarch64/libws2_32.a
 
       - name: Upload pli binary (Unix)
         if: runner.os != 'Windows'
@@ -147,6 +177,8 @@ jobs:
           fi
       - name: Smoke test (examples/smoke_test.pli)
         run: |
+          # examples/out/ is gitignored and absent from a fresh checkout.
+          mkdir -p examples/out
           if [ "${{ runner.os }}" = "Windows" ]; then
             ./build/cmake/pli.exe examples/smoke_test.pli -o examples/out/smoke_test.exe || exit 1
             examples/out/smoke_test.exe | findstr /C:"PASS smoke test" || exit 1
