@@ -128,7 +128,7 @@ The fiber model recycles a stack per task, making it faster than Go on the spawn
 
 ## Build from source
 
-Builds on Linux (x86_64, ARM64), macOS (Intel, Apple Silicon), and Windows (x86_64).
+Builds on Linux (x86_64, ARM64, RISC-V64), macOS (Intel, Apple Silicon), and Windows (x86_64, ARM64).
 
 | Requirement | Minimum | Notes |
 | --- | --- | --- |

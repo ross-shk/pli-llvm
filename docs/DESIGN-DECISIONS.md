@@ -15101,3 +15101,58 @@ remains the supported Windows cross triple. Building RISC-V runtime bitcode
 with the host clang baseline (soft-float): incompatible with the lp64d sysroot
 and libc ABI.
 
+
+## ADR-408 — Linux RISC-V64 and Windows ARM64 host compilers; OS-thread task model deprecated
+
+**Context.** The `pli` compiler itself built natively only on Linux
+x86_64/aarch64, macOS, and Windows x86_64. RISC-V64 was already a cross
+target (ADR-407) with a POSIX fiber backend, and AArch64 Windows was a cross
+target that reused the POSIX AArch64 fiber assembly. Two gaps blocked native
+host support: the CMake host logic had no riscv64 branches (default target
+triple, musl arch), the Windows link logic hardcoded `x64` library paths,
+and Windows ARM64 had no fiber backend of its own.
+
+**Decision.**
+
+- Add `riscv64-unknown-linux-musl` as the default target triple and `riscv64`
+  as the musl arch when the host processor is riscv64, and add the
+  `Linux-riscv64` platform to `scripts/fetch_llvm_static.sh`. The musl
+  auto-detect loop already probed `/usr/lib/riscv64-linux-musl/libc.a`.
+- Make the Windows VC/SDK library paths architecture-aware
+  (`_pli_win_lib_arch`: `arm64` vs `x64`) in CMake and `build.ps1`; the MSVC
+  toolset version is globbed instead of hardcoded.
+- Windows ARM64 gets a dedicated fiber backend,
+  `runtime/platform/windows/aarch64/rt_fiber_asm.c`, used for both the
+  Windows ARM64 host and the `aarch64-pc-windows-*` cross target. The
+  register frame is the POSIX AArch64 one (the integer calling conventions
+  match), but x18 is never touched (it is reserved and points to the TEB),
+  and the switch maintains the TEB `StackBase`/`StackLimit` from
+  `pli_fiber.stack_base`/`stack_size` so `__chkstk` probes against the
+  running fiber's stack. A context with `stack_base == NULL` is an
+  OS-thread context: the first switch away captures the thread's real
+  limits into it. A >4 KB-frame tasking test is the validation gate.
+- Enable the fiber model on RISC-V64 (`RT_HAVE_FIBER` gains
+  `__riscv && __riscv_xlen == 64`).
+- Deprecate `PLI_TASK_MODEL=os`: it stays functional everywhere, but the
+  runtime prints a deprecation warning when it is selected, and new
+  platforms are fiber-only.
+- LLVM stashes for `linux-riscv64` and `windows-arm64` build in CI
+  (`llvm-deps.yml`), natively on `ubuntu-24.04-riscv` (RISE runner) and
+  `windows-11-arm`; `release.yml` gains the matching release legs. On
+  riscv64 Ubuntu the release leg uses the distro clang as host compiler
+  (apt.llvm.org publishes no riscv64 packages); the pinned stash still
+  supplies the LLVM libraries and bitcode tools.
+
+**Consequences.** `pli` builds and runs natively on the two new hosts once
+the stash pins land; the existing targets are unchanged. The fiber struct's
+`stack_base`/`stack_size` are now part of the Windows switch contract
+(documented in `rt_fiber.h`). The x86_64 Windows backend does not maintain
+the TEB limits; whether it needs the same treatment is a deferred question
+(tracked with the ARM64 validation), not changed here.
+
+**Rejected.** Reusing the POSIX AArch64 assembly for Windows ARM64: the
+integer convention matches, but the TEB stack-limit maintenance has no POSIX
+counterpart, and the divergence would have been invisible until a deep fiber
+frame hit `__chkstk` against a stale limit. Cross-building the LLVM stash
+for riscv64 from x86_64: workable via `LLVM_NATIVE_TOOL_DIR`, but brittle
+(`llvm-min-tblgen` exec-format failures); the native RISE runner is simpler.

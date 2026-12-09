@@ -19,8 +19,10 @@ on:
           - all
           - linux-x86_64
           - linux-aarch64
+          - linux-riscv64
           - darwin-arm64
           - windows-x86_64
+          - windows-arm64
 
 permissions:
   contents: write
@@ -45,11 +47,13 @@ jobs:
           all='{"include":[
             {"os":"ubuntu-latest","plat":"linux-x86_64"},
             {"os":"ubuntu-24.04-arm","plat":"linux-aarch64"},
+            {"os":"ubuntu-latest","plat":"linux-riscv64"},
             {"os":"macos-latest","plat":"darwin-arm64"},
-            {"os":"windows-latest","plat":"windows-x86_64"}
+            {"os":"windows-latest","plat":"windows-x86_64"},
+            {"os":"windows-11-arm","plat":"windows-arm64"}
           ]}'
           if [ "$PLATFORM" = "all" ]; then
-            value=$all
+            value=$(printf '%s' "$all" | jq -c '.')
           else
             value=$(printf '%s' "$all" | jq -c --arg p "$PLATFORM" \
               '{include:[.include[]|select(.plat==$p)]}')
@@ -82,11 +86,28 @@ jobs:
 
       - name: Set up MSVC env (Windows)
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        # Auto-detect VS version available on the GitHub Actions
-        # Windows runner. MSVC STL ABI is not stable across patch
-        # versions, so the local dev machine should match this CI
-        # runner to avoid stash crashes at pre-main.
+        shell: pwsh
+        run: |
+          # Match the stash arch to the target platform, not the runner host.
+          # windows-11-arm runners can still run an x64 toolset, but the
+          # windows-arm64 stash must link ARM64 libs, so force ARM64 there.
+          $platArch = if ('${{ matrix.plat }}' -eq 'windows-arm64') { 'arm64' } else { 'x64' }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -latest -products * -property installationPath
+          if (-not $installPath) { throw "Visual Studio 2022 not found for $platArch" }
+          $vcvars = Join-Path $installPath "VC\Auxiliary\Build\vcvarsall.bat"
+          Write-Host "Using VS: $installPath"
+          Write-Host "Arch: $platArch"
+          $envLines = cmd /c "`"$vcvars`" $platArch && set"
+          foreach ($line in $envLines) {
+            if ($line -match '^(.*?)=(.*)$') {
+              $name = $matches[1]
+              $value = $matches[2]
+              if ($name -in @('VCToolsVersion','VCToolsInstallDir','VSINSTALLDIR','WindowsSdkDir','WindowsSDKVersion','VSCMD_ARG_TGT_ARCH','LIB','INCLUDE','PATH')) {
+                "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              }
+            }
+          }
 
       - name: Report MSVC version (Windows)
         if: runner.os == 'Windows'
@@ -94,6 +115,7 @@ jobs:
           echo "VCToolsVersion=$VCToolsVersion"
           echo "VSINSTALLDIR=$VSINSTALLDIR"
           echo "VCToolsInstallDir=$VCToolsInstallDir"
+          echo "VSCMD_ARG_TGT_ARCH=$VSCMD_ARG_TGT_ARCH"
 
       - name: Install toolchain build prereqs (Windows)
         if: runner.os == 'Windows'
@@ -110,6 +132,45 @@ jobs:
             powershell -NoProfile -Command \
               "Expand-Archive -Force '$(cygpath -w "$ZDIR/zstd.zip")' '$(cygpath -w "$ZDIR")'"
             echo "$(cygpath -w "$ZDIR/zstd-v$ZSTD_VER-win64")" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install cross toolchain (Linux RISC-V64)
+        if: matrix.plat == 'linux-riscv64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libc6-dev-riscv64-cross
+          echo "CC=clang --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
+          echo "CXX=clang++ --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
+          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu -DLLVM_NATIVE_TOOL_DIR=$HOME/pli-deps-native/bin -DLLVM_HOST_TRIPLE=riscv64-linux-gnu" >> "$GITHUB_ENV"
+
+      - name: Configure Windows ARM64 MSVC ICE workaround
+        if: matrix.plat == 'windows-arm64'
+        run: |
+          # MSVC on ARM64 hits an internal compiler error (C1001) in xmemory
+          # when building clangSerialization with PCH enabled. Disable PCH for
+          # this platform as a workaround.
+          echo "CMAKE_EXTRA_FLAGS=-DLLVM_ENABLE_PCH=OFF" >> "$GITHUB_ENV"
+          # Also pass directly to build script via env var for reliability
+          echo "LLVM_ENABLE_PCH_OFF=1" >> "$GITHUB_ENV"
+
+      - name: Fetch native host tools (Linux RISC-V64 cross build)
+        if: matrix.plat == 'linux-riscv64'
+        env:
+          # The cross build needs an x86_64 llvm-tblgen regardless of how the
+          # runner reports its platform.
+          PLI_DEPS_PLATFORM: linux-x86_64
+        run: |
+          mkdir -p "$HOME/pli-deps-native"
+          sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps-native"
+
+      - name: Add llvm-min-tblgen alias (Linux RISC-V64 cross build)
+        if: matrix.plat == 'linux-riscv64'
+        run: |
+          # The prebuilt x86_64 stash ships llvm-tblgen but not llvm-min-tblgen
+          # (LLVM_BUILD_UTILS=OFF). Cross-compiled target def generation still
+          # invokes llvm-min-tblgen, so alias it to the full tblgen binary.
+          if [ -x "$HOME/pli-deps-native/bin/llvm-tblgen" ] && [ ! -e "$HOME/pli-deps-native/bin/llvm-min-tblgen" ]; then
+            ln -s llvm-tblgen "$HOME/pli-deps-native/bin/llvm-min-tblgen"
           fi
 
       - name: Resolve stash name

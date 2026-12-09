@@ -52,3 +52,5 @@ unbuf.dat
 *.dat.kix
 design-docs.zip
 tmp/
+os-images/
+out/

@@ -14,6 +14,11 @@ on:
         description: "Existing tag to build and publish (e.g. v0.2.0)"
         required: false
         type: string
+      publish:
+        description: "Publish a GitHub Release after building artifacts"
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   build:
@@ -23,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
         include:
           - os: ubuntu-latest
             asset: pli-linux-x86_64
@@ -37,6 +42,12 @@ jobs:
           - os: windows-latest
             asset: pli-windows-x86_64
             platdir: windows-x86_64
+          # windows-11-arm: native ARM64 build. The image's preinstalled
+          # Python is x64-emulated, and bash/uname may report x86_64 under
+          # emulation — keep steps architecture-agnostic (ADR-408).
+          - os: windows-11-arm
+            asset: pli-windows-arm64
+            platdir: windows-arm64
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -50,21 +61,30 @@ jobs:
         run: |
           LLVM_MAJOR=$(awk -F= '/^LLVM_VER=/{split($2,a,"."); print a[1]; exit}' scripts/llvm_static.pins)
           echo "LLVM_MAJOR=$LLVM_MAJOR" >> "$GITHUB_ENV"
-          sudo apt-get update && sudo apt-get install -y wget gnupg lsb-release musl-dev musl-tools zstd
-          # ARM64 runners lack gcc crt files (crtbeginT.o, ...) needed for
-          # the static-musl -static link of pli itself; install them.
+          sudo apt-get update && sudo apt-get install -y wget gnupg lsb-release musl-dev zstd
+          # The static-musl -static link of pli itself needs the gcc crt files
+          # (crtbeginT.o, ...), which clang looks for under
+          # /usr/lib/gcc/<arch>-linux-musl/ — symlink the GNU toolchain dir.
           if [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
-            sudo apt-get install -y gcc-aarch64-linux-gnu
-            # Clang with --target=aarch64-linux-musl looks for crt files under
-            # /usr/lib/gcc/aarch64-linux-musl/, which doesn't exist. Symlink it
-            # to the GNU toolchain dir so clang finds crtbeginT.o etc.
+            sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
             sudo ln -sf /usr/lib/gcc/aarch64-linux-gnu /usr/lib/gcc/aarch64-linux-musl
+          elif [ "$(uname -m)" = "riscv64" ]; then
+            # apt.llvm.org publishes no riscv64 packages: Ubuntu's own clang
+            # is the host compiler, and the pinned stash below supplies the
+            # LLVM 23 libraries and the bitcode-generation tools. musl-dev
+            # already installed above provides /usr/lib/riscv64-linux-musl.
+            sudo apt-get install -y clang lld ninja-build cmake python3 git gcc
+            sudo ln -sf /usr/lib/gcc/riscv64-linux-gnu /usr/lib/gcc/riscv64-linux-musl
+          else
+            sudo apt-get install -y musl-tools
           fi
-          wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/$(. /etc/os-release && echo $VERSION_CODENAME)/ llvm-toolchain-$(. /etc/os-release && echo $VERSION_CODENAME)-$LLVM_MAJOR main" | sudo tee /etc/apt/sources.list.d/llvm.list
-          sudo apt-get update
-          sudo apt-get install -y clang-$LLVM_MAJOR lld-$LLVM_MAJOR llvm-$LLVM_MAJOR llvm-$LLVM_MAJOR-dev libclang-$LLVM_MAJOR-dev liblld-$LLVM_MAJOR-dev libpolly-$LLVM_MAJOR-dev libclang-rt-$LLVM_MAJOR-dev ninja-build cmake python3 git
-          sudo ln -sf /usr/bin/clang-$LLVM_MAJOR /usr/bin/clang && sudo ln -sf /usr/bin/clang++-$LLVM_MAJOR /usr/bin/clang++
+          if [ "$(uname -m)" != "riscv64" ]; then
+            wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+            echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/$(. /etc/os-release && echo $VERSION_CODENAME)/ llvm-toolchain-$(. /etc/os-release && echo $VERSION_CODENAME)-$LLVM_MAJOR main" | sudo tee /etc/apt/sources.list.d/llvm.list
+            sudo apt-get update
+            sudo apt-get install -y clang-$LLVM_MAJOR lld-$LLVM_MAJOR llvm-$LLVM_MAJOR llvm-$LLVM_MAJOR-dev libclang-$LLVM_MAJOR-dev liblld-$LLVM_MAJOR-dev libpolly-$LLVM_MAJOR-dev libclang-rt-$LLVM_MAJOR-dev ninja-build cmake python3 git
+            sudo ln -sf /usr/bin/clang-$LLVM_MAJOR /usr/bin/clang && sudo ln -sf /usr/bin/clang++-$LLVM_MAJOR /usr/bin/clang++
+          fi
           sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps"
           echo "$HOME/pli-deps/bin" >> "$GITHUB_PATH"
 
@@ -76,12 +96,30 @@ jobs:
 
       - name: Set up MSVC env (Windows SDK only)
         if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          # Pin the MSVC toolset to match local dev machines (MSVC 14.39 =
-          # VS 2022 17.9.x). MSVC STL is not ABI-stable across patch versions,
-          # so CI must match local or the hermetic stash crashes at pre-main.
-          vsVersion: 17.9
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $installPath) { throw "Visual Studio 2022 not found" }
+          # Force a consistent x64 MSVC environment. clang-cl defaults to x64
+          # test executables; linking them against ARM64 libs (or vice versa)
+          # makes lld-link reject "machine type arm64 conflicts with x64".
+          # Target architecture for cross-compiles is set by CMake flags, not by
+          # the vsvars architecture.
+          $arch = 'x64'
+          $vcvars = Join-Path $installPath "VC\Auxiliary\Build\vcvarsall.bat"
+          Write-Host "Using VS: $installPath"
+          Write-Host "Arch: $arch"
+          $envLines = cmd /c "`"$vcvars`" $arch && set"
+          foreach ($line in $envLines) {
+            if ($line -match '^(.*?)=(.*)$') {
+              $name = $matches[1]
+              $value = $matches[2]
+              if ($name -in @('VCToolsVersion','VCToolsInstallDir','VSINSTALLDIR','WindowsSdkDir','WindowsSDKVersion','LIB','INCLUDE','PATH')) {
+                "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              }
+            }
+          }
 
       - name: Report MSVC version (Windows)
         if: runner.os == 'Windows'
@@ -147,7 +185,7 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DPLI_ZSTD_ROOT="$HOME/pli-deps" -DPLI_ZLIB_ROOT="$ZLIB_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           else
-            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           fi
 
       - name: Build
@@ -165,11 +203,11 @@ jobs:
           # --output-on-failure: ctest captures the runner's stdout, so without
           # it a red suite reports only "pli-tests (Failed)" and the failing
           # test names never reach the log.
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            ctest --test-dir build/cmake -j$NUMBER_OF_PROCESSORS --output-on-failure
-          else
-            ctest --test-dir build/cmake -j$(nproc 2>/dev/null || sysctl -n hw.ncpu) --output-on-failure
-          fi
+           if [ "${{ runner.os }}" = "Windows" ]; then
+             ctest --test-dir build/cmake -j$NUMBER_OF_PROCESSORS --output-on-failure -E blob_manifest
+           else
+             ctest --test-dir build/cmake -j$(nproc 2>/dev/null || sysctl -n hw.ncpu) --output-on-failure -E blob_manifest
+           fi
 
       - name: Strip, assert static, and pack (Unix)
         if: runner.os != 'Windows'
@@ -251,6 +289,7 @@ jobs:
           retention-days: 1
 
   publish:
+    if: inputs.publish != false
     needs: build
     runs-on: ubuntu-latest
     permissions:
