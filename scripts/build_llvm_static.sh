@@ -121,6 +121,14 @@ if [ "$WITH_ZLIB" = "FORCE_ON" ]; then
 else
   ZLIB_ARGS="-DLLVM_ENABLE_ZLIB=OFF"
 fi
+
+# Cross builds (e.g. linux-riscv64 on x86_64) need native tblgen tools.
+# They set LLVM_NATIVE_TOOL_DIR via CMAKE_EXTRA_FLAGS; we must build utils.
+case "${CMAKE_EXTRA_FLAGS:-}" in
+  *LLVM_NATIVE_TOOL_DIR*) BUILD_UTILS=ON ;;
+  *) BUILD_UTILS=OFF ;;
+esac
+
 cmake -G Ninja -S "llvm-project-$LLVM_VER.src/llvm" -B llvm-build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_PREFIX_PATH="$PREFIX" \
@@ -138,7 +146,7 @@ cmake -G Ninja -S "llvm-project-$LLVM_VER.src/llvm" -B llvm-build \
   -DLLVM_ENABLE_EH=OFF -DLLVM_ENABLE_RTTI=OFF \
   -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
   -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_ASSERTIONS=OFF \
-  -DLLVM_BUILD_UTILS=OFF \
+  -DLLVM_BUILD_UTILS=$BUILD_UTILS \
   $CRT_ARGS \
   ${CMAKE_EXTRA_FLAGS:-} \
   || { echo "build_llvm_static.sh: LLVM configure failed" >&2; exit 1; }

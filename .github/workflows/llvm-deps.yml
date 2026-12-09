@@ -103,7 +103,7 @@ jobs:
             if ($line -match '^(.*?)=(.*)$') {
               $name = $matches[1]
               $value = $matches[2]
-              if ($name -in @('VCToolsVersion','VCToolsInstallDir','VSINSTALLDIR','WindowsSdkDir','WindowsSDKVersion','LIB','INCLUDE','PATH')) {
+              if ($name -in @('VCToolsVersion','VCToolsInstallDir','VSINSTALLDIR','WindowsSdkDir','WindowsSDKVersion','VSCMD_ARG_TGT_ARCH','LIB','INCLUDE','PATH')) {
                 "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
               }
             }
@@ -115,6 +115,7 @@ jobs:
           echo "VCToolsVersion=$VCToolsVersion"
           echo "VSINSTALLDIR=$VSINSTALLDIR"
           echo "VCToolsInstallDir=$VCToolsInstallDir"
+          echo "VSCMD_ARG_TGT_ARCH=$VSCMD_ARG_TGT_ARCH"
 
       - name: Install toolchain build prereqs (Windows)
         if: runner.os == 'Windows'
@@ -142,8 +143,20 @@ jobs:
           echo "CXX=clang++ --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
           echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu -DLLVM_NATIVE_TOOL_DIR=$HOME/pli-deps-native/bin -DLLVM_HOST_TRIPLE=riscv64-linux-gnu" >> "$GITHUB_ENV"
 
+      - name: Configure Windows ARM64 MSVC ICE workaround
+        if: matrix.plat == 'windows-arm64'
+        run: |
+          # MSVC on ARM64 hits an internal compiler error (C1001) in xmemory
+          # when building clangSerialization with PCH enabled. Disable PCH for
+          # this platform as a workaround.
+          echo "CMAKE_EXTRA_FLAGS=-DLLVM_ENABLE_PCH=OFF" >> "$GITHUB_ENV"
+
       - name: Fetch native host tools (Linux RISC-V64 cross build)
         if: matrix.plat == 'linux-riscv64'
+        env:
+          # The cross build needs an x86_64 llvm-tblgen regardless of how the
+          # runner reports its platform.
+          PLI_DEPS_PLATFORM: linux-x86_64
         run: |
           mkdir -p "$HOME/pli-deps-native"
           sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps-native"
