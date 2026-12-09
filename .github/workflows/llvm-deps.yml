@@ -196,6 +196,8 @@ jobs:
           fi
 
       - name: Build + pack static toolchain (cold; hours)
+        env:
+          LLVM_ENABLE_PCH_OFF: ${{ matrix.plat == 'windows-arm64' && '1' || '' }}
         run: sh scripts/build_llvm_static.sh --prefix "$HOME/pli-deps" --pack "$ASSET"
 
       - name: Upload stash to llvm-deps release
