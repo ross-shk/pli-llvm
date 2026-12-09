@@ -134,9 +134,9 @@ esac
 if [ -n "${LLVM_ENABLE_PCH_OFF:-}" ]; then
   case "${CMAKE_EXTRA_FLAGS:-}" in
     *LLVM_ENABLE_PCH=OFF*) ;;
-    *) CMAKE_EXTRA_FLAGS="${CMAKE_EXTRA_FLAGS:-} -DLLVM_ENABLE_PCH=OFF" ;;
+    *) CMAKE_EXTRA_FLAGS="${CMAKE_EXTRA_FLAGS:-} -DLLVM_ENABLE_PCH=OFF -DCLANG_ENABLE_PCH=OFF" ;;
   esac
-  echo "build_llvm_static.sh: LLVM_ENABLE_PCH_OFF set, added -DLLVM_ENABLE_PCH=OFF to CMAKE_EXTRA_FLAGS" >&2
+  echo "build_llvm_static.sh: LLVM_ENABLE_PCH_OFF set, added -DLLVM_ENABLE_PCH=OFF -DCLANG_ENABLE_PCH=OFF to CMAKE_EXTRA_FLAGS" >&2
   echo "build_llvm_static.sh: CMAKE_EXTRA_FLAGS = ${CMAKE_EXTRA_FLAGS}" >&2
 fi
 
