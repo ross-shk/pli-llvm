@@ -80,6 +80,13 @@ fetch "https://github.com/llvm/llvm-project/releases/download/$LLVM_TAG/llvm-pro
   || { echo "build_llvm_static.sh: LLVM tarball checksum mismatch" >&2; exit 1; }
 [ -d "llvm-project-$LLVM_VER.src" ] || tar -xf "llvm-project-$LLVM_VER.src.tar.xz"
 
+# MSVC 14.52 ARM64 crashes under /O2 on ASTWriterDecl.cpp with or without PCH.
+if [ -n "${LLVM_MSVC_ASTWRITERDECL_O1:-}" ]; then
+  python "$SELF_DIR/patch_llvm_msvc_arm64.py" \
+    "llvm-project-$LLVM_VER.src/clang/lib/Serialization/CMakeLists.txt" \
+    || { echo "build_llvm_static.sh: MSVC ARM64 source patch failed" >&2; exit 1; }
+fi
+
 # Cross builds need TableGen executables that run on the build host. Installed
 # stashes intentionally omit utility-only tools, so build all three flavors
 # from the same pinned sources instead of aliasing a possibly absent binary.
