@@ -15219,3 +15219,19 @@ linker: ADR-225 requires the in-process lld link.
 **Consequences.** The release matrix produces all six planned executables without a RISC-V runner. Native builds retain their existing defaults, and no portable source gains host-specific preprocessor branches.
 
 **Rejected.** Executing target TableGen through an ad hoc alias: the required executable is absent from the installed stash and does not solve the other host-tool mismatches. Replacing the release suite with emit-only checks: it would not validate the RISC-V compiler, runtime, or emitted executables.
+
+## ADR-411 — Automatic Windows ARM64 LLVM compiler workarounds
+
+**Context.** Building the Windows ARM64 LLVM dependency stash repeatedly failed after hours of compilation. MSVC 14.52 ARM64 first reported C1001 in `xmemory` while building `clangSerialization`, which made PCH look like the cause. The initial attempts used `LLVM_ENABLE_PCH` and `CLANG_ENABLE_PCH`, but LLVM 23 does not consume those switches. CMake's supported `CMAKE_DISABLE_PRECOMPILE_HEADERS=ON` removed PCH, yet the compiler still crashed while optimizing `ASTWriterDecl.cpp` under `/O2`. PCH was therefore an aggravating build condition, not the complete root cause; the remaining blocker was the MSVC optimizer failure in that translation unit. Keeping the workarounds in workflow-only environment variables also left manual builds and future entry points free to repeat the same expensive failures.
+
+**Decision.**
+
+- Make `scripts/build_llvm_static.sh` the single owner of the Windows ARM64 workaround. When the MSVC environment reports `VSCMD_ARG_TGT_ARCH=arm64`, the script enables both mitigations before patching or configuring LLVM and logs `VCToolsVersion` for diagnosis.
+- Disable PCH only with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`. Do not reintroduce the unused LLVM-specific PCH switches.
+- Apply `scripts/patch_llvm_msvc_arm64.py` to add a trailing `/O1` only to `ASTWriterDecl.cpp`. The rest of LLVM remains a Release `/O2` build. The patcher stays idempotent and rejects an unexpected upstream CMake shape before compilation starts.
+- Keep `.github/workflows/llvm-deps.yml` responsible for selecting the ARM64 MSVC environment, not for duplicating workaround flags. Manual builds and CI therefore take the same path.
+- Guard the contract with `tests/driver/llvm_deps_pch.sh` and `tests/driver/llvm_deps_msvc_o1.sh`, including automatic detection, the supported PCH switch, patch idempotence, and rejection of workflow-only activation.
+
+**Consequences.** Every Windows ARM64 dependency build gets the complete workaround without relying on a caller to remember two environment variables. Other architectures and other LLVM translation units keep their existing optimization settings. Future MSVC or LLVM upgrades must run a real cold ARM64 dependency build before removing either mitigation; a successful `pli` build using an old stash does not validate removal.
+
+**Rejected.** Reducing the entire LLVM build to `/O1`: it hides the scope of the compiler defect and slows all generated code. Treating PCH disablement as sufficient: the crash reproduced without PCH. Pinning an older MSVC toolset indefinitely: hosted runners move forward, and the narrow source workaround is more maintainable. Leaving activation in CI variables: it preserves the manual-build failure path and makes future workflow changes likely to repeat the bottleneck.
