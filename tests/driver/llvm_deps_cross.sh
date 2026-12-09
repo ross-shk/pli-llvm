@@ -16,8 +16,14 @@ grep -Fq -- '-DLLVM_NATIVE_TOOL_DIR' "$WORKFLOW" \
   || fail "RISC-V workflow does not select a native tool directory"
 grep -Fq -- 'NATIVE_BUILD="$WORKDIR/llvm-native-build"' "$SCRIPT" \
   || fail "build script has no separate native-tools build tree"
-grep -Fq -- '--target llvm-min-tblgen llvm-tblgen clang-tblgen' "$SCRIPT" \
-  || fail "build script does not build all required native TableGen tools"
+grep -Fq -- '--target llvm-min-tblgen llvm-tblgen clang-tblgen llvm-config' "$SCRIPT" \
+  || fail "build script does not build all required native tools"
+grep -Fq -- '-DLLVM_TABLEGEN=$NATIVE_TOOL_DIR/llvm-tblgen' "$SCRIPT" \
+  || fail "build script does not override the native minimal TableGen path"
+grep -Fq -- '-DCLANG_TABLEGEN=$NATIVE_TOOL_DIR/clang-tblgen' "$SCRIPT" \
+  || fail "build script does not select native clang-tblgen explicitly"
+grep -Fq -- '-DLLVM_CONFIG_PATH=$NATIVE_TOOL_DIR/llvm-config' "$SCRIPT" \
+  || fail "build script does not select native llvm-config"
 grep -Fq -- '-DCMAKE_C_COMPILER="$HOST_CC"' "$SCRIPT" \
   || fail "native-tools configure does not use the host C compiler"
 grep -Fq -- '-DCMAKE_CXX_COMPILER="$HOST_CXX"' "$SCRIPT" \

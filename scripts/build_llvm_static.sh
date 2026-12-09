@@ -99,7 +99,7 @@ done
 if [ -n "$NATIVE_TOOL_DIR" ]; then
   NATIVE_BUILD="$WORKDIR/llvm-native-build"
   NATIVE_TOOLS_MISSING=OFF
-  for tool in llvm-min-tblgen llvm-tblgen clang-tblgen; do
+  for tool in llvm-min-tblgen llvm-tblgen clang-tblgen llvm-config; do
     [ -x "$NATIVE_TOOL_DIR/$tool" ] || NATIVE_TOOLS_MISSING=ON
   done
   if [ "$NATIVE_TOOLS_MISSING" = "ON" ]; then
@@ -118,14 +118,19 @@ if [ -n "$NATIVE_TOOL_DIR" ]; then
       -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_ENABLE_LIBEDIT=OFF \
       -DLLVM_ENABLE_EH=OFF -DLLVM_ENABLE_RTTI=OFF \
       || { echo "build_llvm_static.sh: native-tools configure failed" >&2; exit 1; }
-    cmake --build "$NATIVE_BUILD" -j"$JOBS" --target llvm-min-tblgen llvm-tblgen clang-tblgen \
+    cmake --build "$NATIVE_BUILD" -j"$JOBS" --target llvm-min-tblgen llvm-tblgen clang-tblgen llvm-config \
       || { echo "build_llvm_static.sh: native-tools build failed" >&2; exit 1; }
     mkdir -p "$NATIVE_TOOL_DIR"
     cp "$NATIVE_BUILD/bin/llvm-min-tblgen" "$NATIVE_BUILD/bin/llvm-tblgen" \
-      "$NATIVE_BUILD/bin/clang-tblgen" "$NATIVE_TOOL_DIR/"
+      "$NATIVE_BUILD/bin/clang-tblgen" "$NATIVE_BUILD/bin/llvm-config" "$NATIVE_TOOL_DIR/"
   fi
   "$NATIVE_TOOL_DIR/llvm-tblgen" --version >/dev/null \
     || { echo "build_llvm_static.sh: native llvm-tblgen is not executable on this host" >&2; exit 1; }
+  "$NATIVE_TOOL_DIR/llvm-config" --version >/dev/null \
+    || { echo "build_llvm_static.sh: native llvm-config is not executable on this host" >&2; exit 1; }
+  # Explicit paths also cover LLVM_HEADERS_TABLEGEN and prevent a nested
+  # target-architecture build of llvm-config during cross-compilation.
+  CMAKE_EXTRA_FLAGS="${CMAKE_EXTRA_FLAGS} -DLLVM_TABLEGEN=$NATIVE_TOOL_DIR/llvm-tblgen -DCLANG_TABLEGEN=$NATIVE_TOOL_DIR/clang-tblgen -DLLVM_CONFIG_PATH=$NATIVE_TOOL_DIR/llvm-config"
 fi
 
 # zlib (static only; skipped on Windows, see above). Use the /fossils archive:
