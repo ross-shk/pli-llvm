@@ -49,6 +49,10 @@ grep -Fq -- '-DPLI_HOST_LLVM_TOOLS_DIR="$HOME/pli-deps-native/bin"' "$WORKFLOW" 
   || fail "RISC-V release does not select native build-time tools"
 grep -Fq -- '-DPLI_TEST_CLANG="$PWD/build/riscv64-test-clang"' "$WORKFLOW" \
   || fail "RISC-V tests do not select a target clang wrapper"
+grep -Fq -- '-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld' "$WORKFLOW" \
+  || fail "RISC-V compiler links with the host linker instead of LLD"
+grep -Fq -- '-fuse-ld=lld -static "\$@"' "$WORKFLOW" \
+  || fail "RISC-V test programs link with the host linker instead of LLD"
 grep -Fq -- '-DCMAKE_SYSTEM_PROCESSOR=riscv64' "$WORKFLOW" \
   || fail "RISC-V release does not select the target processor"
 grep -Fq -- 'update-binfmts --enable qemu-riscv64' "$WORKFLOW" \

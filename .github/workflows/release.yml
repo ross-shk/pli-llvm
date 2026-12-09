@@ -112,7 +112,7 @@ jobs:
           cat > build/riscv64-test-clang <<EOF
           #!/bin/sh
           exec "$HOME/pli-deps-native/bin/clang" --target=riscv64-linux-musl \
-            --gcc-toolchain=/usr --sysroot="$HOME/pli-musl-riscv64" -static "\$@"
+            --gcc-toolchain=/usr --sysroot="$HOME/pli-musl-riscv64" -fuse-ld=lld -static "\$@"
           EOF
           chmod +x build/riscv64-test-clang
 
@@ -232,6 +232,7 @@ jobs:
               -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
               -DCMAKE_C_COMPILER_TARGET=riscv64-linux-musl \
               -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-musl \
+              -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
               -DCMAKE_BUILD_TYPE=Release -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           else
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
