@@ -30,11 +30,14 @@ else
     || fail "MSVC ARM64 source patch was inserted more than once"
 fi
 
-# Only the explicit Windows ARM64 build path may enable the source patch.
-grep -Fq 'LLVM_MSVC_ASTWRITERDECL_O1' "$SCRIPT" \
-  || fail "build_llvm_static.sh does not invoke the MSVC ARM64 source patcher"
-grep -Fq 'LLVM_MSVC_ASTWRITERDECL_O1' "$WORKFLOW" \
-  || fail "llvm-deps.yml does not enable the MSVC ARM64 source patcher"
+# Automatic target detection must cover manual builds as well as CI.
+grep -Fq 'VSCMD_ARG_TGT_ARCH' "$SCRIPT" \
+  || fail "build_llvm_static.sh does not detect the MSVC ARM64 target"
+grep -Fq 'LLVM_MSVC_ASTWRITERDECL_O1=1' "$SCRIPT" \
+  || fail "build_llvm_static.sh does not enable the ARM64 source patch automatically"
+if grep -Fq 'LLVM_MSVC_ASTWRITERDECL_O1' "$WORKFLOW"; then
+  fail "llvm-deps.yml duplicates the build script's optimizer workaround"
+fi
 
 if [ "$ok" -eq 1 ]; then
   echo "PASS llvm_deps_msvc_o1"

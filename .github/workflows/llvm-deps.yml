@@ -143,15 +143,6 @@ jobs:
           echo "CXX=clang++ --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
           echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu -DLLVM_NATIVE_TOOL_DIR=$HOME/pli-llvm-native/bin -DLLVM_HOST_TRIPLE=riscv64-linux-gnu" >> "$GITHUB_ENV"
 
-      - name: Configure Windows ARM64 MSVC ICE workaround
-        if: matrix.plat == 'windows-arm64'
-        run: |
-          # MSVC 14.52 ARM64 crashes in ASTWriterDecl.cpp with or without PCH.
-          # Keep PCH disabled and reduce optimization for that source file only.
-          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON" >> "$GITHUB_ENV"
-          echo "LLVM_ENABLE_PCH_OFF=1" >> "$GITHUB_ENV"
-          echo "LLVM_MSVC_ASTWRITERDECL_O1=1" >> "$GITHUB_ENV"
-
       - name: Resolve stash name
         run: |
           LLVM_VER=$(awk -F= '/^LLVM_VER=/{print $2; exit}' scripts/llvm_static.pins)
@@ -175,8 +166,6 @@ jobs:
           fi
 
       - name: Build + pack static toolchain (cold; hours)
-        env:
-          LLVM_ENABLE_PCH_OFF: ${{ matrix.plat == 'windows-arm64' && '1' || '' }}
         run: sh scripts/build_llvm_static.sh --prefix "$HOME/pli-deps" --pack "$ASSET"
 
       - name: Upload stash to llvm-deps release

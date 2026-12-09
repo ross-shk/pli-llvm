@@ -56,6 +56,12 @@ case "$(uname -s)" in
     # CMAKE_MSVC_RUNTIME_LIBRARY variable (CMP0091). Setting the policy
     # default to NEW makes it apply even in subprojects that predate it.
     CRT_ARGS="-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_POLICY_DEFAULT_CMP0091=NEW"
+    # Apply the complete workaround on every ARM64 path, not only in CI (ADR-411).
+    if [ "${VSCMD_ARG_TGT_ARCH:-}" = "arm64" ]; then
+      LLVM_ENABLE_PCH_OFF=1
+      LLVM_MSVC_ASTWRITERDECL_O1=1
+      echo "build_llvm_static.sh: Windows ARM64 MSVC ${VCToolsVersion:-unknown}; disabling PCH and using /O1 for ASTWriterDecl.cpp" >&2
+    fi
     ;;
   *)
     WITH_ZLIB=FORCE_ON
