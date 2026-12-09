@@ -1,0 +1,37 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Interpreter example adapted from TeamPLI b64. z/OS 6.2 "Aggregate
+    arguments" maps INDEX and SUBSTR over arrays; STRING joins them. */
+ array_string_builtins: procedure options(main);
+   declare english char(100) varying
+     initial('CATS   MICE   LIONS  HUNTED ');
+   declare deutsch char(100) varying
+     initial('KATZEN MAEUSE LOEWEN JAGTEN ');
+   declare sentence(3) char(20) varying
+     initial('MICE', 'HUNTED', 'LIONS');
+   declare positions(3) fixed bin(31);
+   declare translated(3) char(20) varying;
+
+   /* Scalar arguments broadcast across the array argument. */
+   positions = index(english, sentence);
+   if positions(1) ^= 8 | positions(2) ^= 22 |
+       positions(3) ^= 15 then do;
+     put skip list('FAIL array_string_builtins: positions', positions);
+     stop;
+   end;
+
+   /* An intermediate array can supply another array argument. */
+   translated = substr(deutsch, positions, 7);
+   if translated(1) ^= 'MAEUSE' | translated(2) ^= 'JAGTEN' |
+       translated(3) ^= 'LOEWEN' then do;
+     put skip list('FAIL array_string_builtins: translation',
+       translated);
+     stop;
+   end;
+   if string(translated) ^= 'MAEUSE JAGTEN LOEWEN ' then do;
+     put skip list('FAIL array_string_builtins: string',
+       string(translated));
+     stop;
+   end;
+
+   put skip list('PASS array_string_builtins');
+ end array_string_builtins;

@@ -3402,6 +3402,8 @@ void Parser::parseDeclTail(DeclItem& item) {
   } else if (bag.bit) {
     int n = bag.slen > 0 ? bag.slen : 1;
     item.ty = Type::bit(n);
+    item.ty.varying = bag.varying;
+    item.ty.varying4 = bag.varying4;
     if (bag.starLen)
       d_.error(item.loc, "a '*' string length is not implemented in this stage", "(18)");
   } else if (bag.floating) {
@@ -4260,10 +4262,23 @@ StmtP Parser::parseDo(Proc* owner, const std::vector<std::string>& labels) {
       }
       break;
     }
-    if (at(Tok::Comma)) {
-      d_.error(cur().loc, "multiple DO specifications are not implemented in this stage", "(72)");
-      resync();
-      return nullptr;
+    // Comma-separated single values execute the same group once per value.
+    while (eat(Tok::Comma)) {
+      if (st->to || st->by || st->cond) {
+        d_.error(cur().loc,
+                 "only comma-separated single-value DO specifications are implemented in this stage",
+                 "(72)");
+        resync();
+        return nullptr;
+      }
+      st->doValues.push_back(parseExpr());
+      if (atWord("TO") || atWord("BY") || atWord("WHILE") || atWord("REPEAT")) {
+        d_.error(cur().loc,
+                 "only comma-separated single-value DO specifications are implemented in this stage",
+                 "(72)");
+        resync();
+        return nullptr;
+      }
     }
     expect(Tok::Semi, "(71)");
   } else {

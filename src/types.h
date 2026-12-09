@@ -42,7 +42,7 @@ enum class TK {
   FixedDec, // FIXED DECIMAL(p,q)
   Float,    // FLOAT DECIMAL(p) / FLOAT BINARY(p)
   Char,     // CHARACTER(n) [VARYING]
-  Bit,      // BIT(n)
+  Bit,      // BIT(n) [VARYING]
   Struct,   // structure with level-numbered members (rule 11)
   Pointer,  // POINTER: an address value (rules (15),(25))
   Entry,    // ENTRY: a procedure value — a function pointer (ADR-171)
@@ -268,10 +268,11 @@ struct Type {
     t.varying = vary;
     return t;
   }
-  static Type bit(int n = 1) {
+  static Type bit(int n = 1, bool vary = false) {
     Type t;
     t.k = TK::Bit;
     t.len = n;
+    t.varying = vary;
     return t;
   }
   static Type voidTy() {

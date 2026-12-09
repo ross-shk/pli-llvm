@@ -1,0 +1,15 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* Multiple assignment converts the shared value for each target. */
+ multiassign_type: procedure options(main);
+   declare a fixed bin(31);
+   declare b fixed bin(31);
+   declare d float bin(53);
+
+   a, b, d = 1;
+   if a ^= 1 | b ^= 1 | d ^= 1.0 then do;
+     put skip list('FAIL multiassign_type', a, b, d);
+     stop;
+   end;
+   put skip list('PASS multiassign_type');
+ end multiassign_type;

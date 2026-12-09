@@ -667,6 +667,8 @@ void EffectWalker::walkStmt(HStmt* st) {
     if (st->by && !(st->by->kind == HExpr::IntLit && st->by->ival != 0))
       b_.mayNotReturn = true;
     walkExpr(st->from.get(), false);
+    for (auto& v : st->doValues)
+      walkExpr(v.get(), false);
     walkExpr(st->to.get(), false);
     walkExpr(st->by.get(), false);
     for (auto& b : st->body)
@@ -707,6 +709,8 @@ void EffectWalker::walkStmt(HStmt* st) {
     walkExpr(st->value.get(), false);
     walkExpr(st->cond.get(), false);
     walkExpr(st->from.get(), false);
+    for (auto& v : st->doValues)
+      walkExpr(v.get(), false);
     walkExpr(st->to.get(), false);
     walkExpr(st->by.get(), false);
     for (auto& i : st->items)

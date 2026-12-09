@@ -115,6 +115,36 @@ void pli_repeat(char *dst, long long dstcap, const char *src, long long srclen,
   while (out < dstcap) dst[out++] = ' ';
 }
 
+static int pli_rt_bit_at(const char *s, long long i) {
+  return (s[i / 8] >> (7 - i % 8)) & 1;
+}
+
+static void pli_rt_bit_put(char *s, long long i, int bit) {
+  if (bit)
+    s[i / 8] = (char)(s[i / 8] | (1 << (7 - i % 8)));
+  else
+    s[i / 8] = (char)(s[i / 8] & ~(1 << (7 - i % 8)));
+}
+
+void pli_bit_repeat(char *dst, long long dstcap, const char *src, long long srclen,
+                    long long n) {
+  pli_memset(dst, 0, (size_t)((dstcap + 7) / 8));
+  if (srclen <= 0) return;
+  long long out = 0;
+  for (long long k = 0; k < n && out < dstcap; ++k)
+    for (long long i = 0; i < srclen && out < dstcap; ++i)
+      pli_rt_bit_put(dst, out++, pli_rt_bit_at(src, i));
+}
+
+long long pli_bit_assign_varying(char *dst, long long cap, const char *src,
+                                 long long srclen, long long srccap) {
+  pli_memset(dst, 0, (size_t)((cap + 7) / 8));
+  long long n = srclen < cap ? srclen : cap;
+  for (long long i = 0; i < n; ++i)
+    pli_rt_bit_put(dst, i, i < srccap ? pli_rt_bit_at(src, i) : 0);
+  return n < 0 ? 0 : n;
+}
+
 /* VERIFY(s, t): 1-based position of the first character of s not in t, or 0
  * if every character of s appears in t (Y33-6003 VERIFY). */
 long long pli_verify(const char *s, long long slen, const char *t, long long tlen) {

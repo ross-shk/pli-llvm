@@ -202,6 +202,7 @@ struct HStmt {
   // sema-folded: true only when BY is a compile-time negative integer constant
   bool byNegConst = false;          // P1.1: lets emitDoIter skip the runtime sign test
   std::vector<HExprP> extraTargets; // rule (86) multiple assignment a, b, c = e
+  std::vector<HExprP> doValues;     // rule (73) additional single-value DO specifications
   bool byName = false;              // rule (86) trailing ", BY NAME" on assignment
   bool noSize = false;              // (NOSIZE) prefix (rules (60)-(63), ADR-110)
   bool noSub = false;               // (NOSUBSCRIPTRANGE) prefix (rules (60)-(63), ADR-112)

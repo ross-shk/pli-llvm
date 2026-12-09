@@ -146,6 +146,8 @@ PLI_FN(pli_fixed_char_parts, VOID, (CPTR, I64, IPTR, IPTR, PTR)) /* FIXED/FLOAT(
 PLI_FN(pli_fixed_of_float, I64, (DOUBLE))             /* FIXED(float) */
 PLI_FN(pli_cmp_char, I32, (CPTR, I64, CPTR, I64))     /* string compare */
 PLI_FN(pli_bit_cmp, I32, (CPTR, CPTR, I64))            /* BIT(n) compare (any width) */
+PLI_FN(pli_bit_repeat, VOID, (PTR, I64, CPTR, I64, I64)) /* BIT(n) COPY */
+PLI_FN(pli_bit_assign_varying, I64, (PTR, I64, CPTR, I64, I64)) /* BIT VARYING assignment */
 
 /* z/OS 6.2 builtins: encoding, hashing, date-time. */
 PLI_FN(pli_hexencode, VOID, (PTR, I64, CPTR, I64))     /* HEXENCODE(s): dst, dstcap, src, srclen */

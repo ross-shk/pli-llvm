@@ -1,0 +1,30 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* DO value lists adapted from the TeamPLI list-processing example.
+    z/OS 6.2, "DO statement": specifications execute from left to right;
+    without TO, BY, or REPEAT, each specification executes once. */
+ do_value_list: procedure options(main);
+   declare i fixed bin(31);
+   declare total fixed bin(31) initial(0);
+   declare item char(5);
+   declare result char(40) varying initial('');
+
+   /* Numeric values use the same control variable in sequence. */
+   do i = 1, 3, 5;
+     total = total * 10 + i;
+   end;
+   if total ^= 135 | i ^= 5 then do;
+     put skip list('FAIL do_value_list: numeric', total, i);
+     stop;
+   end;
+
+   /* All data types are allowed, including fixed character strings. */
+   do item = 'TRAIN', 'CAR', 'PLANE';
+     result = result || trim(item);
+   end;
+   if result ^= 'TRAINCAR  PLANE' | item ^= 'PLANE' then do;
+     put skip list('FAIL do_value_list: character', result, item);
+     stop;
+   end;
+
+   put skip list('PASS do_value_list');
+ end do_value_list;

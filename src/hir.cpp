@@ -402,6 +402,8 @@ HStmtP lowerStmt(const Stmt* s, const Proc* owner) {
   h->forever = s->forever;
   h->cond = lowerExpr(s->cond.get());
   h->from = lowerExpr(s->from.get());
+  for (const auto& v : s->doValues)
+    h->doValues.push_back(lowerExpr(v.get()));
   h->to = lowerExpr(s->to.get());
   h->by = lowerExpr(s->by.get());
   h->thenS = lowerStmt(s->thenS.get(), owner);
@@ -550,7 +552,10 @@ HStmtP lowerStmt(const Stmt* s, const Proc* owner) {
   // Statement-level conversions that IRGen applies inline, made explicit.
   switch (h->kind) {
   case HStmt::Assign:
-    if (s->target && s->target->kind == Expr::VarRef && s->target->sym) {
+    if (!s->extraTargets.empty()) {
+      // Each multiple-assignment destination converts the one shared RHS itself.
+      h->value = lowerExpr(s->value.get());
+    } else if (s->target && s->target->kind == Expr::VarRef && s->target->sym) {
       // A qualified member target converts to the leaf member type (rule
       // 124), not the base structure type (which misdirected bit and float
       // values into a struct conversion).
@@ -572,6 +577,8 @@ HStmtP lowerStmt(const Stmt* s, const Proc* owner) {
     if (s->sym) {
       const Type& ct = s->sym->ty;
       h->from = convIf(std::move(h->from), ct);
+      for (auto& v : h->doValues)
+        v = convIf(std::move(v), ct);
       h->to = convIf(std::move(h->to), ct);
       h->by = convIf(std::move(h->by), ct);
     }
@@ -897,6 +904,10 @@ void printStmt(std::ostream& os, const HStmt* s, int ind) {
   case HStmt::DoIter:
     os << " v=" << (s->sym ? s->sym->name : s->name) << " from=";
     printExpr(os, s->from.get(), ind);
+    for (const auto& v : s->doValues) {
+      os << ",";
+      printExpr(os, v.get(), ind);
+    }
     if (s->to) {
       os << " to=";
       printExpr(os, s->to.get(), ind);

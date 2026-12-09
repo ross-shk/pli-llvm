@@ -244,13 +244,12 @@ llvm::Type* IRGen::llvmTy(const Type& t) {
     return b_.getDoubleTy();
   case TK::Bit:
     // BIT(1) is a single i8 in storage (`i1` in registers); wider strings
-    // pack big-endian, ceil(n/8) bytes (rule (18), QR2.2).
-    //
-    // ADR-245 (the PL/I string padding invariant): the declared extent is
-    // the whole value. A BIT(n) is exactly ceil(n/8) bytes and the bits
-    // above n in the last byte are zero, so the MULTICS question "may this
-    // fetch read padding bits?" (padded_ref) answers "yes, and they are
-    // zero" — the value cannot depend on what sits next to it.
+    // pack big-endian, ceil(n/8) bytes (rule (18), QR2.2). VARYING adds an
+    // i32 current-length prefix without changing the packed bit positions.
+    if (t.varying) {
+      llvm::Type* data = llvm::ArrayType::get(b_.getInt8Ty(), (unsigned)bitBytes(t.len));
+      return llvm::StructType::get(b_.getInt32Ty(), data);
+    }
     if (t.len == 1)
       return b_.getInt8Ty();
     return llvm::ArrayType::get(b_.getInt8Ty(), (unsigned)bitBytes(t.len));
@@ -4796,15 +4795,24 @@ llvm::Constant* IRGen::scalarInitConstant(const Type& t, const Expr* ini) {
     return llvm::ConstantFP::get(b_.getDoubleTy(), iniNumeric(ini));
   }
   case TK::Bit: {
+    std::vector<unsigned char> bytes = packBitInit(ini, t.len);
     if (t.len == 1) {
-      int v = 0;
+      int v = bytes.empty() ? 0 : bytes[0];
       if (ini)
         v = ini->kind == Expr::BitLit ? (!ini->sval.empty() && ini->sval[0] == '1')
                                       : (ini->ival != 0 || ini->fval != 0);
-      return llvm::ConstantInt::get(b_.getInt8Ty(), v);
+      if (!t.varying)
+        return llvm::ConstantInt::get(b_.getInt8Ty(), v);
+      bytes.assign(1, (unsigned char)v);
     }
-    std::vector<unsigned char> bytes = packBitInit(ini, t.len);
-    return llvm::ConstantDataArray::get(ctx_, bytes);
+    llvm::Constant* data = llvm::ConstantDataArray::get(ctx_, bytes);
+    if (t.varying) {
+      size_t current = ini && ini->kind == Expr::BitLit ? ini->sval.size() : (ini ? t.len : 0);
+      current = std::min<size_t>(current, (size_t)t.len);
+      return llvm::ConstantStruct::get(llvm::cast<llvm::StructType>(llvmTy(t)),
+                                       llvm::ConstantInt::get(b_.getInt32Ty(), current), data);
+    }
+    return data;
   }
   case TK::Task:
     return llvm::ConstantInt::get(b_.getInt32Ty(), 0, true);
@@ -5687,6 +5695,9 @@ bool IRGen::stmtTakesAddr(HStmt* st, Symbol* s) const {
       exprTakesAddr(st->skipCount.get(), s) || exprTakesAddr(st->waitCount.get(), s) ||
       exprTakesAddr(st->priorityExpr.get(), s) || exprTakesAddr(st->oncodeExpr.get(), s))
     return true;
+  for (const auto& v : st->doValues)
+    if (exprTakesAddr(v.get(), s))
+      return true;
   for (auto& f : st->formats)
     if (exprTakesAddr(f.w.get(), s) || exprTakesAddr(f.d.get(), s) || exprTakesAddr(f.s.get(), s))
       return true;
@@ -5875,6 +5886,8 @@ void IRGen::computeWholeProgramFacts(const HProgram& prog) {
     scanExpr(st->value.get());
     scanExpr(st->cond.get());
     scanExpr(st->from.get());
+    for (auto& v : st->doValues)
+      scanExpr(v.get());
     scanExpr(st->to.get());
     scanExpr(st->by.get());
     for (auto& t : st->extraTargets)
@@ -8630,8 +8643,7 @@ void IRGen::emitAssign(HStmt* s) {
   if (!s->target)
     return;
   // Multiple assignment (rule 86): a, b, c = e — evaluate the RHS once and
-  // store it to every target. Sema restricted targets to scalar variables and
-  // array elements of one shared type, so each store reuses the scalar paths.
+  // convert it independently for every scalar variable or array-element target.
   if (!s->extraTargets.empty()) {
     Val v = emitExpr(s->value.get());
     auto storeOne = [&](HExpr* t) {
@@ -10403,6 +10415,8 @@ void IRGen::collectCtlLoopInfo(HStmt* s, std::unordered_set<Symbol*>& uses,
   walkE(s->value.get());
   walkE(s->cond.get());
   walkE(s->from.get());
+  for (auto& v : s->doValues)
+    walkE(v.get());
   walkE(s->to.get());
   walkE(s->by.get());
   walkE(s->skipCount.get());
@@ -10569,6 +10583,50 @@ void IRGen::emitDoIter(HStmt* s) {
     return;
   const Type& ct = ctl->ty;
   std::string id = std::to_string(n_++);
+
+  // Single-value specifications share one body and one loop label scope. The
+  // continuation advances the specification index instead of stepping a number.
+  if (!s->doValues.empty()) {
+    std::vector<llvm::BasicBlock*> valueBlocks;
+    for (size_t k = 0; k <= s->doValues.size(); ++k)
+      valueBlocks.push_back(llvm::BasicBlock::Create(ctx_, "do.value." + id, curFn_));
+    llvm::BasicBlock* bodyL = llvm::BasicBlock::Create(ctx_, "do.body." + id, curFn_);
+    llvm::BasicBlock* stepL = llvm::BasicBlock::Create(ctx_, "do.step." + id, curFn_);
+    llvm::BasicBlock* endL = llvm::BasicBlock::Create(ctx_, "do.end." + id, curFn_);
+    llvm::Value* index = entryAlloca(b_.getInt32Ty(), "do.value.index");
+    b_.CreateStore(i32(0), index);
+    branch(valueBlocks[0]);
+
+    startBlock(valueBlocks[0]);
+    storeTo(ctl, emitExpr(s->from.get()), s->loc);
+    branch(bodyL);
+
+    startBlock(bodyL);
+    loopStack_.push_back({s->labels, endL, stepL});
+    for (const auto& label : s->labels) {
+      loopExitBlocks_[label] = endL;
+      loopContBlocks_[label] = stepL;
+    }
+    for (auto& b : s->body)
+      emitStmt(b.get());
+    loopStack_.pop_back();
+    branch(stepL);
+
+    startBlock(stepL);
+    llvm::Value* next = b_.CreateAdd(b_.CreateLoad(b_.getInt32Ty(), index), i32(1));
+    b_.CreateStore(next, index);
+    llvm::SwitchInst* dispatch = b_.CreateSwitch(next, endL, (unsigned)s->doValues.size());
+    for (size_t k = 0; k < s->doValues.size(); ++k)
+      dispatch->addCase(b_.getInt32((int)k + 1), valueBlocks[k + 1]);
+
+    for (size_t k = 0; k < s->doValues.size(); ++k) {
+      startBlock(valueBlocks[k + 1]);
+      storeTo(ctl, emitExpr(s->doValues[k].get()), s->loc);
+      branch(bodyL);
+    }
+    startBlock(endL);
+    return;
+  }
 
   Val from = emitExpr(s->from.get());
   storeTo(ctl, from, s->loc);
@@ -14012,6 +14070,19 @@ Val IRGen::loadSym(Symbol* sym, const Type& ty) {
     }
     return v;
   }
+  if (ty.isBit() && ty.varying) {
+    llvm::Value* data = b_.CreateStructGEP(llvmTy(ty), addr, 1, "bvdata");
+    llvm::Value* lenp = b_.CreateStructGEP(llvmTy(ty), addr, 0, "bvlenp");
+    v.ptr = data;
+    v.len = b_.CreateSExt(b_.CreateLoad(b_.getInt32Ty(), lenp, "bvlen"),
+                          b_.getInt64Ty(), "bvlen64");
+    llvm::Value* bits = b_.CreateLoad(llvm::ArrayType::get(b_.getInt8Ty(), bitBytes(ty.len)),
+                                      data, "bvbits");
+    v.reg = ty.len == 1
+                ? b_.CreateICmpNE(b_.CreateExtractValue(bits, 0U, "bvbyte"), b_.getInt8(0), "b1")
+                : bits;
+    return v;
+  }
   llvm::LoadInst* r = b_.CreateLoad(llvmTy(ty), addr, "ld");
   annotateAlias(r, sym);
   stampFixedBinRange(r, ty, sym);
@@ -14022,6 +14093,7 @@ Val IRGen::loadSym(Symbol* sym, const Type& ty) {
     // BIT(1) travels as i1 in registers; wider strings ride whole as the
     // packed byte aggregate.
     v.reg = ty.len == 1 ? b_.CreateTrunc(r, b_.getInt1Ty(), "b1") : r;
+    v.len = i64(ty.len);
   } else {
     v.reg = r;
   }
@@ -14042,6 +14114,23 @@ void IRGen::storeScalarTo(llvm::Value* addr, const Type& ty, const Val& v, bool 
   }
   llvm::Value* val = v.reg;
   if (ty.isBit()) {
+    if (ty.varying) {
+      llvm::Value* data = b_.CreateStructGEP(llvmTy(ty), addr, 1, "bvdata");
+      llvm::Value* lenp = b_.CreateStructGEP(llvmTy(ty), addr, 0, "bvlenp");
+      llvm::Value* src = v.ptr;
+      if (!src) {
+        src = entryAlloca(llvm::ArrayType::get(b_.getInt8Ty(), bitBytes(ty.len)), "bvtemp");
+        if (ty.len == 1)
+          b_.CreateStore(b_.CreateSelect(v.reg, b_.getInt8(0x80), b_.getInt8(0), "z8"), src);
+        else
+          b_.CreateStore(v.reg, src);
+      }
+      llvm::Value* live = b_.CreateCall(runtimeFn("pli_bit_assign_varying"),
+                                        {data, i64(ty.len), src,
+                                         v.len ? v.len : i64(v.ty.len), i64(v.ty.len)});
+      b_.CreateStore(b_.CreateTrunc(live, b_.getInt32Ty(), "bvlen32"), lenp);
+      return;
+    }
     if (ty.len == 1)
       val = b_.CreateZExt(val, b_.getInt8Ty(), "z8");
     // Wider strings store whole; differing lengths convert before this
@@ -14175,6 +14264,28 @@ void IRGen::storeTo(Symbol* sym, const Val& v, SourceLoc loc) {
       return;
     }
     storeCharTo(addr, dt, v, loc);
+    return;
+  }
+  if (dt.isBit() && dt.varying) {
+    Val cv = convert(v, dt, loc);
+    llvm::Value* data = b_.CreateStructGEP(llvmTy(dt), addr, 1, "bvdata");
+    llvm::Value* lenp = b_.CreateStructGEP(llvmTy(dt), addr, 0, "bvlenp");
+    llvm::Value* src = cv.ptr;
+    llvm::Value* storage = entryAlloca(llvm::ArrayType::get(b_.getInt8Ty(), bitBytes(dt.len)),
+                                       "bvtemp");
+    if (!src) {
+      if (dt.len == 1) {
+        b_.CreateStore(b_.CreateSelect(cv.reg, b_.getInt8(0x80), b_.getInt8(0), "bvbit"), storage);
+      } else {
+        b_.CreateStore(cv.reg, storage);
+      }
+      src = storage;
+    }
+    llvm::Value* srclen = cv.len ? cv.len : i64(v.ty.len);
+    llvm::Value* srccap = i64(v.ty.len);
+    llvm::Value* live = b_.CreateCall(runtimeFn("pli_bit_assign_varying"),
+                                      {data, i64(dt.len), src, srclen, srccap});
+    b_.CreateStore(b_.CreateTrunc(live, b_.getInt32Ty(), "bvlen32"), lenp);
     return;
   }
   Val cv = convert(v, dt, loc);
@@ -14848,6 +14959,7 @@ Val IRGen::convert(const Val& v, const Type& dst, SourceLoc loc) {
   const bool dstBit = dst.isBit();
 
   if (dstBit) {
+    out.len = v.len ? v.len : i64(v.ty.len);
     if (dst.len == 1) {
       // BIT(1) keeps truthiness semantics, including numeric sources.
       out.reg = toI1(v, loc);
@@ -15538,6 +15650,7 @@ Val IRGen::emitExpr(HExpr* e) {
   }
   case HExpr::BitLit: {
     int n = e->ty.isBit() && e->ty.len > 0 ? e->ty.len : 1;
+    v.len = i64(e->sval.size());
     if (n == 1) {
       v.ty = Type::bit(1);
       v.reg = b_.getInt1(!e->sval.empty() && e->sval[0] == '1');
@@ -17175,8 +17288,55 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
   if (e->name == "LENGTH") {
     Val a = emitExpr(e->args[0].get());
     v.ty = e->ty;
-    v.reg = b_.CreateTrunc(a.len, b_.getInt32Ty(), "len32");
+    llvm::Value* length = a.len ? a.len : i64(a.ty.len);
+    v.reg = b_.CreateTrunc(length, b_.getInt32Ty(), "len32");
     result = v;
+    return true;
+  }
+  if (e->name == "MAXLENGTH") {
+    v.ty = e->ty;
+    v.reg = i32(e->args[0]->ty.len);
+    result = v;
+    return true;
+  }
+  if (e->name == "STRING") {
+    HExpr* a = e->args[0].get();
+    const Type& array = a->ty;
+    const Type& element = array.elementType();
+    long long extent = arrayExtent(array);
+    Val out = charTemp(e->ty.len);
+    out.ty = e->ty;
+    llvm::Value* counter = entryAlloca(b_.getInt64Ty(), "string.index");
+    llvm::Value* offset = entryAlloca(b_.getInt64Ty(), "string.offset");
+    b_.CreateStore(i64(0), counter);
+    b_.CreateStore(i64(0), offset);
+    std::string id = std::to_string(n_++);
+    llvm::BasicBlock* condL = llvm::BasicBlock::Create(ctx_, "string.cond." + id, curFn_);
+    llvm::BasicBlock* bodyL = llvm::BasicBlock::Create(ctx_, "string.body." + id, curFn_);
+    llvm::BasicBlock* endL = llvm::BasicBlock::Create(ctx_, "string.end." + id, curFn_);
+    branch(condL);
+    startBlock(condL);
+    llvm::Value* index = b_.CreateLoad(b_.getInt64Ty(), counter, "string.i");
+    b_.CreateCondBr(b_.CreateICmpSLT(index, i64(extent)), bodyL, endL);
+    startBlock(bodyL);
+    llvm::Value* addr = b_.CreateGEP(llvmTy(array), addressOf(a->sym),
+                                     {i64(0), index}, "string.element");
+    llvm::Value* ptr = addr;
+    llvm::Value* length = i64(element.len);
+    if (element.varying) {
+      ptr = b_.CreateStructGEP(llvmTy(element), addr, 1, "string.data");
+      llvm::Value* lenp = b_.CreateStructGEP(llvmTy(element), addr, 0, "string.lenp");
+      length = b_.CreateSExt(b_.CreateLoad(b_.getInt32Ty(), lenp), b_.getInt64Ty());
+    }
+    llvm::Value* current = b_.CreateLoad(b_.getInt64Ty(), offset, "string.current");
+    b_.CreateMemCpy(b_.CreateGEP(b_.getInt8Ty(), out.ptr, current), llvm::MaybeAlign(),
+                    ptr, llvm::MaybeAlign(), length);
+    b_.CreateStore(b_.CreateAdd(current, length), offset);
+    b_.CreateStore(b_.CreateAdd(index, i64(1)), counter);
+    branch(condL);
+    startBlock(endL);
+    out.len = e->ty.varying ? b_.CreateLoad(b_.getInt64Ty(), offset) : i64(e->ty.len);
+    result = out;
     return true;
   }
   // REVERSE (rule (123)): mirror the string via the runtime.
@@ -18225,11 +18385,33 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
     result = v;
     return true;
   }
-  // COPY (rule (123) Appendix 1): identical to REPEAT; reuse the same runtime
-  // helper which has matching signature and semantics.
+  // COPY repeats characters or individual packed-bit positions.
   if (e->name == "COPY") {
     Val s = emitExpr(e->args[0].get());
     Val n = emitExpr(e->args[1].get());
+    if (e->ty.isBit()) {
+      Val out;
+      out.ty = e->ty;
+      out.ptr = entryAlloca(llvm::ArrayType::get(b_.getInt8Ty(), bitBytes(e->ty.len)), "copy.bits");
+      out.len = i64(e->ty.len);
+      llvm::Value* src = s.ptr;
+      if (!src) {
+        src = entryAlloca(llvm::ArrayType::get(b_.getInt8Ty(), bitBytes(s.ty.len)), "copy.src");
+        if (s.ty.len == 1)
+          b_.CreateStore(b_.CreateSelect(s.reg, b_.getInt8(0x80), b_.getInt8(0)), src);
+        else
+          b_.CreateStore(s.reg, src);
+      }
+      b_.CreateCall(runtimeFn("pli_bit_repeat"),
+                    {out.ptr, out.len, src, s.len ? s.len : i64(s.ty.len), toI64(n)});
+      llvm::Value* bits = b_.CreateLoad(llvm::ArrayType::get(b_.getInt8Ty(), bitBytes(e->ty.len)),
+                                        out.ptr, "copy.value");
+      out.reg = e->ty.len == 1
+                    ? b_.CreateICmpNE(b_.CreateExtractValue(bits, 0U), b_.getInt8(0), "b1")
+                    : bits;
+      result = out;
+      return true;
+    }
     Val out = charTemp(e->ty.len);
     emitRepeat(out.ptr, out.len, s.ptr, s.len, toI64(n));
     out.len = i64(e->ty.len);

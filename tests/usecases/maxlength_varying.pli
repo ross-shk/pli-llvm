@@ -1,0 +1,32 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* MAXLENGTH adapted from the z/OS 6.2 reference example and the
+    TeamPLI static line-buffer example: length and capacity differ. */
+ maxlength_varying: procedure options(main);
+   declare fixed_text char(20);
+   declare varying_text char(20) varying;
+   declare bits bit(9) varying;
+
+   fixed_text, varying_text = '';
+   bits = ''b;
+   if length(fixed_text) ^= 20 | length(varying_text) ^= 0 |
+       length(bits) ^= 0 then do;
+     put skip list('FAIL maxlength_varying: initial lengths');
+     stop;
+   end;
+   if maxlength(fixed_text) ^= 20 | maxlength(varying_text) ^= 20 |
+       maxlength(bits) ^= 9 then do;
+     put skip list('FAIL maxlength_varying: capacities');
+     stop;
+   end;
+
+   /* MAXLENGTH can fill a varying value to its declared capacity. */
+   varying_text = copy('-', maxlength(varying_text));
+   bits = copy('1'b, maxlength(bits));
+   if length(varying_text) ^= 20 | varying_text ^= copy('-', 20) |
+       length(bits) ^= 9 | bits ^= '111111111'b then do;
+     put skip list('FAIL maxlength_varying: fill', varying_text, bits);
+     stop;
+   end;
+
+   put skip list('PASS maxlength_varying');
+ end maxlength_varying;

@@ -779,6 +779,8 @@ template <class Fn> static void eachStmtExpr(const Stmt* s, Fn&& f) {
   e(s->value);
   e(s->cond);
   e(s->from);
+  for (const auto& p : s->doValues)
+    e(p);
   e(s->to);
   e(s->by);
   for (const auto& p : s->extraTargets)
@@ -1015,6 +1017,8 @@ private:
       // reports is reachable on a first iteration, which is the point.
       read(s->cond.get());
       read(s->from.get());
+      for (const auto& v : s->doValues)
+        read(v.get());
       read(s->to.get());
       read(s->by.get());
       const std::set<const Symbol*> entry = set_;
@@ -1471,6 +1475,8 @@ void Sema::collectStmtCallees(const Stmt* s, std::vector<Proc*>& out) {
   collectExprCallees(s->value.get(), out);
   collectExprCallees(s->cond.get(), out);
   collectExprCallees(s->from.get(), out);
+  for (const auto& v : s->doValues)
+    collectExprCallees(v.get(), out);
   collectExprCallees(s->to.get(), out);
   collectExprCallees(s->by.get(), out);
   collectExprCallees(s->skipCount.get(), out);
@@ -3723,6 +3729,8 @@ void Sema::checkOnUnit(Stmt* on, Proc* p) {
     checkExpr(s->value.get());
     checkExpr(s->cond.get());
     checkExpr(s->from.get());
+    for (const auto& v : s->doValues)
+      checkExpr(v.get());
     checkExpr(s->to.get());
     checkExpr(s->by.get());
     checkExpr(s->skipCount.get());
@@ -3951,8 +3959,11 @@ bool Sema::valueHasWholeArrayRef(Expr* e, bool underCall) {
   if (e->kind == Expr::Subscript && e->ty.isArray())
     return true;
   if (e->kind == Expr::Call) {
+    // INDEX and SUBSTR map array arguments element by element (z/OS 6.2
+    // "Aggregate arguments"); reductions and procedure calls keep aggregates.
+    bool elementwise = e->name == "INDEX" || e->name == "SUBSTR";
     for (auto& a : e->args)
-      if (valueHasWholeArrayRef(a.get(), true))
+      if (valueHasWholeArrayRef(a.get(), elementwise ? false : true))
         return true;
     return false;
   }
@@ -4068,8 +4079,9 @@ bool Sema::rewriteWholeArrayRefs(ExprP& e, const std::vector<std::string>& idx, 
     return true;
   }
   if (e->kind == Expr::Call) {
+    bool elementwise = e->name == "INDEX" || e->name == "SUBSTR";
     for (auto& a : e->args)
-      if (!rewriteWholeArrayRefs(a, idx, shape, true))
+      if (!rewriteWholeArrayRefs(a, idx, shape, elementwise ? false : true))
         return false;
     return true;
   }
@@ -4268,13 +4280,15 @@ void Sema::checkDoIter(Stmt* s, Scope* sc, Proc* p) {
              "cannot assign to the VALUE constant '" + sym->name +
                  "' as a DO control variable (ADR-108)",
              "");
-  if (!sym->ty.isNumeric())
+  if (!sym->ty.isNumeric() && s->doValues.empty())
     d_.error(s->loc, "DO control variable must be arithmetic, found " + sym->ty.desc(), "(72)");
   // A scaled FIXED control variable would miscompile the loop step and
   // comparison at the scaled representation (invariant 2).
   if (sym->ty.isFixed() && sym->ty.scale != 0)
     d_.error(s->loc, "a scaled FIXED DO control variable is not implemented in this stage", "(16)");
   typeExpr(s->from.get(), sc, p);
+  for (auto& v : s->doValues)
+    typeExpr(v.get(), sc, p);
   typeExpr(s->to.get(), sc, p);
   typeExpr(s->by.get(), sc, p);
   typeExpr(s->cond.get(), sc, p);
@@ -4476,9 +4490,8 @@ void Sema::checkStmt(Stmt* s, Scope* sc, Proc* p) {
       checkByNameMatch(*dst, *src, s->loc);
       break;
     }
-    // Multiple assignment (rule 86): a, b, c = e — the shared value is
-    // converted once (to the first target's type) and stored to every target,
-    // so all targets must be of that same type. SUBSTR and whole-structure
+    // Multiple assignment (rule 86): evaluate the shared value once, then
+    // convert it independently to each target. SUBSTR and whole-structure
     // targets are not served in a multiple-assignment list.
     if (!s->extraTargets.empty()) {
       auto checkOne = [&](Expr* t) {
@@ -4504,22 +4517,14 @@ void Sema::checkStmt(Stmt* s, Scope* sc, Proc* p) {
       bool ok = checkOne(s->target.get());
       for (auto& t : s->extraTargets)
         ok = checkOne(t.get()) && ok;
-      // Whole-array multi-assignment (rule 86): a whole-array target or an
-      // array-valued source desugars through a temp below. Scalar lists keep
-      // the shared-RHS store path (the value converts once to the first
-      // target's type, so all targets share that type).
+      // Whole-array multi-assignment desugars through a temp below. Scalar
+      // destinations independently convert the one shared value (rule 86).
       bool anyArrayTarget = s->target->ty.isArray();
       for (auto& t : s->extraTargets)
         anyArrayTarget = anyArrayTarget || t->ty.isArray();
       bool arrayValue = s->value->ty.isArray() || valueHasWholeArrayRef(s->value.get(), false);
-      if (!anyArrayTarget && !arrayValue) {
-        if (ok && !s->target->ty.isVoid()) {
-          for (auto& t : s->extraTargets)
-            if (!(t->ty == s->target->ty))
-              d_.error(t->loc, "multiple-assignment targets must all have the same type", "(86)");
-        }
+      if (!anyArrayTarget && !arrayValue)
         break;
-      }
       // An array-valued source into scalar targets mixes ranks (rule 86).
       if (!anyArrayTarget) {
         d_.error(s->loc, "cannot assign an array value to a scalar variable in this stage", "(86)");
@@ -8038,19 +8043,39 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
     e->ty = Type::chr(e->args[0]->ty.len);
     return true;
   }
-  // LENGTH built-in (M2): length(s) yields a FIXED BINARY length.
-  if (e->name == "LENGTH") {
+  // LENGTH reads the current string length; MAXLENGTH reads its capacity.
+  if (e->name == "LENGTH" || e->name == "MAXLENGTH") {
     if (e->args.size() != 1) {
-      d_.error(e->loc, "LENGTH expects 1 argument", "(123)");
+      d_.error(e->loc, e->name + " expects 1 argument", "(123)");
       e->ty = Type::voidTy();
       return true;
     }
-    if (!e->args[0]->ty.isChar()) {
-      d_.error(e->args[0]->loc, "LENGTH argument must be a character string", "(123)");
+    if (!e->args[0]->ty.isChar() && !e->args[0]->ty.isBit()) {
+      d_.error(e->args[0]->loc, e->name + " argument must be a string", "(123)");
       e->ty = Type::voidTy();
       return true;
     }
     e->ty = Type::fixedBin(31, 0);
+    return true;
+  }
+  // STRING concatenates a static character array in row-major element order.
+  if (e->name == "STRING") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, "STRING expects 1 argument", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    const Type& a = e->args[0]->ty;
+    if (!a.isArray() || !a.isChar() || a.isDynamic() || a.dims.size() != 1 ||
+        e->args[0]->kind != Expr::VarRef) {
+      d_.error(e->args[0]->loc,
+               "STRING requires a plain static one-dimensional character array in this stage",
+               "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    int extent = a.dims[0].ub - a.dims[0].lb + 1;
+    e->ty = Type::chr(a.len * extent, a.varying);
     return true;
   }
   // SHA2DIGEST256(s) (z/OS 6.2): CHAR(20) raw digest (rule (123)).
@@ -9173,26 +9198,30 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
     e->ty = Type::voidTy();
     return true;
   }
-  // COPY (rule (123), Appendix 1): COPY(s, n) -> CHARACTER LEN(s) repeating
-  // s n times (identical to REPEAT). n is rounded toward zero, 0/negative -> ''.
+  // COPY(s,n) repeats either character or bit string positions. MAXLENGTH is
+  // a restricted expression, so it also determines a static result capacity.
   if (e->name == "COPY") {
     if (e->args.size() != 2) {
       d_.error(e->loc, "COPY takes two arguments", "(123)");
       e->ty = Type::voidTy();
       return true;
     }
-    if (!e->args[0]->ty.isChar()) {
-      d_.error(e->args[0]->loc, "COPY argument 1 must be character", "(123)");
+    const Type& source = e->args[0]->ty;
+    if (!source.isChar() && !source.isBit()) {
+      d_.error(e->args[0]->loc, "COPY argument 1 must be a string", "(123)");
       e->ty = Type::voidTy();
       return true;
     }
     int n = e->args[1]->kind == Expr::IntLit ? (int)e->args[1]->ival : -1;
+    Expr* count = e->args[1].get();
+    if (count->kind == Expr::Call && count->name == "MAXLENGTH" && count->args.size() == 1)
+      n = count->args[0]->ty.len;
     if (n < 0) {
       d_.error(e->args[1]->loc, "COPY count must be a constant in this stage", "(123)");
       e->ty = Type::voidTy();
       return true;
     }
-    e->ty = Type::chr(e->args[0]->ty.len * n);
+    e->ty = source.isChar() ? Type::chr(source.len * n) : Type::bit(source.len * n);
     return true;
   }
   // ISOCHAR (IBM extension, ADR-193): ISOCHAR(i1, i2) -> CHARACTER(n) where
