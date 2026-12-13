@@ -9,6 +9,7 @@ CMAKELISTS="$ROOT/CMakeLists.txt"
 WORKFLOW="$ROOT/.github/workflows/release.yml"
 PINS="$ROOT/scripts/llvm_static.pins"
 RUNNER="$ROOT/tests/run_tests.py"
+SAN_COMMON="$ROOT/tests/driver/sanitizer_common.inc"
 ok=1
 fail() { echo "FAIL: $1"; ok=0; }
 
@@ -89,6 +90,12 @@ grep -Fq -- 'RANGE_FACTS_TIMEOUT = 420' "$RUNNER" \
   || fail "the 17-case range-facts driver lacks its measured cross-test budget"
 grep -Fq -- 'elif self.name == "range_facts":' "$RUNNER" \
   || fail "the range-facts budget is not scoped to its driver"
+grep -Fq -- 'if [ -n "${CLANG:-}" ] && [ -x "$CLANG" ]; then' "$SAN_COMMON" \
+  || fail "sanitizer tests do not honor the configured cross-Clang wrapper"
+grep -Fq -- 'platform/posix/riscv64/rt_fiber_asm' "$SAN_COMMON" \
+  || fail "sanitizer runtime builds lack the RISC-V fiber implementation"
+grep -Fq -- '"$1" -dumpmachine' "$SAN_COMMON" \
+  || fail "sanitizer runtime builds do not select architecture from the compiler target"
 grep -Fq -- 'qemu-riscv64-static ./build/cmake/pli --version' "$WORKFLOW" \
   || fail "RISC-V smoke test does not query the compiler version under QEMU"
 if grep -Fq -- './build/cmake/pli version' "$WORKFLOW"; then

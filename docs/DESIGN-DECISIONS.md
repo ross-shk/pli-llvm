@@ -15280,3 +15280,13 @@ The next link exposed two more instances of the same target-propagation error. T
 **Consequences.** The complete differential range-facts coverage remains enabled on RISC-V, while a genuine hang is still bounded and every unrelated driver retains its existing timeout behavior. Native runs normally finish well before the floor and require no target detection in the runner.
 
 **Rejected.** Increasing every driver timeout would hide unrelated hangs. Removing differential cases or skipping them under emulation would discard the coverage that exposed the original range-fact defects. Parallelizing the script internally would undo the release's deliberate QEMU concurrency bound and make the runtime less predictable.
+
+## ADR-415 — Use the configured target toolchain in sanitizer drivers
+
+**Context.** The GitHub RISC-V run advanced through 1025 passing tests but failed all three sanitizer drivers. Their shared helper ignored the configured host-Clang wrapper because its filename did not end in `clang`, then found the target-side Clang through CMake's cache. Executing that RISC-V binary failed under binfmt because the host had no RISC-V dynamic loader. Preferring the wrapper exposed a second host assumption: runtime sanitizer builds selected fiber assembly with `uname`, so an x86-64 host supplied x86-64 assembly to the RISC-V compiler.
+
+**Decision.** Treat an executable `CLANG` supplied by CTest as authoritative, including wrapper filenames, before searching CMake's cache. In the shared runtime builder, select the RISC-V fiber implementation when the chosen compiler's `-dumpmachine` reports a RISC-V target; retain host selection for other targets. Guard the wrapper and target-selection behavior in `release_cross.sh`.
+
+**Consequences.** Sanitizer drivers compile with the same host tools, target sysroot, and architecture as the rest of the cross suite. Where the target compiler-rt sanitizer runtime is absent, they report their existing explicit SKIP instead of failing on an unrelated loader or assembler error. Native sanitizer selection is unchanged.
+
+**Rejected.** Installing a RISC-V dynamic loader on the host would merely allow the wrong target Clang to execute and would not repair the host-architecture assembly selection. Disabling every sanitizer driver for cross builds would discard configurations that do have target sanitizer runtimes. Keying wrapper support to a particular filename would preserve the original ambiguity.

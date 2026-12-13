@@ -54,14 +54,12 @@ san_cc() {
     echo "$LLVM_BINDIR/clang"
     return
   fi
-  case "${CLANG:-}" in
-    */clang|*/clang-[0-9]*)
-      if [ -x "$CLANG" ]; then
-        echo "$CLANG"
-        return
-      fi
-      ;;
-  esac
+  # Prefer ctest's configured compiler: cross builds use a host-Clang wrapper
+  # whose filename need not end in clang.
+  if [ -n "${CLANG:-}" ] && [ -x "$CLANG" ]; then
+    echo "$CLANG"
+    return
+  fi
   if [ -f build/cmake/CMakeCache.txt ]; then
     llvm_dir=$(sed -n 's/^LLVM_DIR:[A-Z_]*=//p' build/cmake/CMakeCache.txt | head -1)
     if [ -n "$llvm_dir" ]; then
@@ -86,6 +84,12 @@ fi
 # san_build_runtime <cc> <san flags> <outdir> — compile the runtime with the
 # sanitizer. Non-zero when a TU does not compile; the caller reports which.
 san_build_runtime() {
+  # Cross wrappers target a different architecture than the build host.
+  case "$("$1" -dumpmachine 2>/dev/null)" in
+    riscv64*)
+      SAN_RT_SRCS="${SAN_RT_SRCS% platform/posix/*/rt_fiber_asm} platform/posix/riscv64/rt_fiber_asm"
+      ;;
+  esac
   mkdir -p "$3" || return 1
   for s in $SAN_RT_SRCS; do
     mkdir -p "$3/$(dirname "$s")" || return 1
