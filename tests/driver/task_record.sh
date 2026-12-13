@@ -52,7 +52,7 @@ EOF
 $PLI "$OUT.pli" -o "$OUT" || { echo "FAIL task_record: compile"; exit 1; }
 
 rm -f "$FIFO" "$MARK" "$LOG"
-if ! command -v mkfifo >/dev/null 2>&1 || ! mkfifo "$FIFO"; then
+if ! command -v mkfifo >/dev/null 2>&1 || ! mkfifo "$FIFO" 2>/dev/null; then
    echo "SKIP task_record: mkfifo is not available"
    exit 0
 fi

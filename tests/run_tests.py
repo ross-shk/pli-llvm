@@ -48,6 +48,8 @@ SANITIZER_TIMEOUT = 240
 # The fuzz driver compiles ten programs twice; it shares the machine with the
 # sanitizer builds and needs a larger floor under that load.
 FUZZ_TIMEOUT = 180
+# Seventeen optimized compile/link/run cycles take 268s under QEMU in isolation.
+RANGE_FACTS_TIMEOUT = 420
 
 
 def _host_load() -> float:
@@ -399,6 +401,8 @@ class Runner:
             budget = max(budget, SANITIZER_TIMEOUT)
         elif self.name == "peephole_fuzz":
             budget = max(budget, FUZZ_TIMEOUT)
+        elif self.name == "range_facts":
+            budget = max(budget, RANGE_FACTS_TIMEOUT)
         try:
             with open(self.out / f"{self.name}.out", "wb") as fh:
                 proc = subprocess.Popen([sh, str(self.dir / f"{self.name}.sh")],

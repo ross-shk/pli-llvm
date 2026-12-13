@@ -10,6 +10,14 @@ SCRIPT="$ROOT/scripts/build_llvm_static.sh"
 WORKFLOW="$ROOT/.github/workflows/llvm-deps.yml"
 ok=1
 fail() { echo "FAIL: $1"; ok=0; }
+PYTHON=${PYTHON:-}
+if [ -z "$PYTHON" ]; then
+  if command -v python3 >/dev/null 2>&1; then
+    PYTHON=python3
+  else
+    PYTHON=python
+  fi
+fi
 
 # Exercise the patcher against the upstream CMake shape, including idempotence.
 TMP=${TMPDIR:-/tmp}/pli-msvc-o1-test-$$
@@ -20,12 +28,12 @@ printf '%s\n' 'set(LLVM_LINK_COMPONENTS Support)' '' \
   'add_clang_library(clangSerialization' '  ASTWriterDecl.cpp' '  )' > "$FIXTURE"
 if [ ! -f "$HELPER" ]; then
   fail "MSVC ARM64 source patcher is missing"
-elif ! python "$HELPER" "$FIXTURE"; then
+elif ! "$PYTHON" "$HELPER" "$FIXTURE"; then
   fail "MSVC ARM64 source patcher rejected the upstream CMake shape"
 else
   grep -Fq 'set_source_files_properties(ASTWriterDecl.cpp PROPERTIES COMPILE_OPTIONS /O1)' "$FIXTURE" \
     || fail "ASTWriterDecl.cpp does not override Release /O2 with /O1"
-  python "$HELPER" "$FIXTURE" || fail "MSVC ARM64 source patcher is not idempotent"
+  "$PYTHON" "$HELPER" "$FIXTURE" || fail "MSVC ARM64 source patcher is not idempotent"
   [ "$(grep -Fc 'set_source_files_properties(ASTWriterDecl.cpp' "$FIXTURE")" -eq 1 ] \
     || fail "MSVC ARM64 source patch was inserted more than once"
 fi

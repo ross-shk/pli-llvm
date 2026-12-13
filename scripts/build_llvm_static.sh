@@ -30,7 +30,7 @@ SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PINS=$SELF_DIR/llvm_static.pins
 pin() { awk -F= -v k="$1" '$1==k {print $2; exit}' "$PINS"; }
 LLVM_VER=$(pin LLVM_VER) LLVM_TAG=$(pin LLVM_TAG) LLVM_SRC_SHA256=$(pin LLVM_SRC_SHA256)
-ZLIB_VER=$(pin ZLIB_VER) ZSTD_VER=$(pin ZSTD_VER)
+ZLIB_VER=$(pin ZLIB_VER) ZSTD_VER=$(pin ZSTD_VER) ZSTD_SRC_SHA256=$(pin ZSTD_SRC_SHA256)
 [ -n "$LLVM_VER" ] || { echo "build_llvm_static.sh: pins unreadable" >&2; exit 2; }
 
 [ -n "$JOBS" ] || JOBS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
@@ -158,6 +158,8 @@ fi
 # zstd (static only, all platforms incl. Windows).
 fetch "https://github.com/facebook/zstd/releases/download/v$ZSTD_VER/zstd-$ZSTD_VER.tar.gz" \
   "zstd-$ZSTD_VER.tar.gz"
+[ "$(SHASUM "zstd-$ZSTD_VER.tar.gz")" = "$ZSTD_SRC_SHA256" ] \
+  || { echo "build_llvm_static.sh: zstd tarball checksum mismatch" >&2; exit 1; }
 [ -d "zstd-$ZSTD_VER" ] || tar -xf "zstd-$ZSTD_VER.tar.gz"
 if [ ! -f "$PREFIX/lib/libzstd.a" ]; then
   cmake -S "zstd-$ZSTD_VER/build/cmake" -B zstd-build \
@@ -166,6 +168,7 @@ if [ ! -f "$PREFIX/lib/libzstd.a" ]; then
     -DZSTD_BUILD_SHARED=OFF -DZSTD_BUILD_STATIC=ON \
     -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_TESTS=OFF \
     $CRT_ARGS \
+    ${CMAKE_EXTRA_FLAGS:-} \
     || { echo "build_llvm_static.sh: zstd configure failed" >&2; exit 1; }
   cmake --build zstd-build -j"$JOBS" --target install \
     || { echo "build_llvm_static.sh: zstd build failed" >&2; exit 1; }

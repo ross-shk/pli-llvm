@@ -1120,6 +1120,14 @@ int main(int argc, char** argv) {
         wantPIE = false;
 
       std::vector<std::string> argStore = {"ld.lld"};
+      // LTO creates a fresh TargetMachine in the backend. Forward the selected
+      // RISC-V configuration explicitly; module/function attributes alone do
+      // not initialize LLD's global LTO code-generation options.
+      if (!ltoKind.empty() && objFmt == llvm::Triple::ELF &&
+          llt.getArch() == llvm::Triple::riscv64) {
+        argStore.push_back("-plugin-opt=mcpu=" + tm->getTargetCPU().str());
+        argStore.push_back("-mllvm=-mattr=" + tm->getTargetFeatureString().str());
+      }
       if (isMachO) {
         // macOS: .tbd stubs passed as direct file args (no -syslibroot dir).
         argStore.push_back("-arch");

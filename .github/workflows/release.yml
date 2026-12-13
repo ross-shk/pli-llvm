@@ -66,17 +66,14 @@ jobs:
           echo "LLVM_MAJOR=$LLVM_MAJOR" >> "$GITHUB_ENV"
           sudo apt-get update && sudo apt-get install -y wget gnupg lsb-release musl-dev zstd
           # Select target support from the matrix, never from the build host.
-          # The static-musl link needs GCC crt files under the musl arch name.
+          # AArch64's static-musl link needs GCC crt files under the musl arch name.
           case "${{ matrix.platdir }}" in
             linux-aarch64)
               sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
               sudo ln -sf /usr/lib/gcc/aarch64-linux-gnu /usr/lib/gcc/aarch64-linux-musl
               ;;
             linux-riscv64)
-              sudo apt-get install -y musl-tools gcc-riscv64-linux-gnu g++-riscv64-linux-gnu \
-                binutils-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user-static binfmt-support
-              sudo mkdir -p /usr/lib/gcc
-              sudo ln -sf /usr/lib/gcc-cross/riscv64-linux-gnu /usr/lib/gcc/riscv64-linux-musl
+              sudo apt-get install -y qemu-user-static binfmt-support xz-utils
               ;;
             *)
               sudo apt-get install -y musl-tools
@@ -97,22 +94,28 @@ jobs:
         if: matrix.platdir == 'linux-riscv64'
         run: |
           # Native executables generate bitcode; the target stash supplies only
-          # libraries and headers. Build the same musl version as the vendored
-          # RISC-V link sysroot, with its integrity pinned independently.
+          # libraries and headers. A complete musl GCC toolchain supplies the
+          # matching C++ headers, runtime libraries, and C sysroot. Ubuntu's
+          # riscv64-linux-gnu libstdc++ is glibc-specific and cannot be reused.
           PLI_DEPS_PLATFORM=linux-x86_64 sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps-native"
-          MUSL_SHA256=7a35eae33d5372a7c0da1188de798726f68825513b7ae3ebe97aaaa52114f039
-          curl -fLsS --retry 3 -o musl-1.2.4.tar.gz https://musl.libc.org/releases/musl-1.2.4.tar.gz
-          printf '%s  %s\n' "$MUSL_SHA256" musl-1.2.4.tar.gz | sha256sum -c -
-          tar -xzf musl-1.2.4.tar.gz
-          (cd musl-1.2.4 && \
-            CC=riscv64-linux-gnu-gcc ./configure --prefix="$HOME/pli-musl-riscv64" \
-              --target=riscv64-linux-gnu --disable-shared && \
-            make -j$(nproc) && make install)
+          RISCV_TOOLCHAIN="$HOME/pli-riscv64-musl"
+          RISCV_SYSROOT="$RISCV_TOOLCHAIN/riscv64-buildroot-linux-musl/sysroot"
+          RISCV_ARCHIVE=riscv64-lp64d--musl--stable-2024.05-1.tar.xz
+          RISCV_SHA256=481c9353467f42d02edf9080954b3c14a75ff7c19ed9e8fbf9cfa67d028587d3
+          curl -fLsS --retry 3 -o "$RISCV_ARCHIVE" \
+            "https://toolchains.bootlin.com/downloads/releases/toolchains/riscv64-lp64d/tarballs/$RISCV_ARCHIVE"
+          printf '%s  %s\n' "$RISCV_SHA256" "$RISCV_ARCHIVE" | sha256sum -c -
+          mkdir -p "$RISCV_TOOLCHAIN"
+          tar -xJf "$RISCV_ARCHIVE" -C "$RISCV_TOOLCHAIN" --strip-components=1
+          test -x "$RISCV_TOOLCHAIN/bin/riscv64-linux-g++"
+          test -f "$RISCV_SYSROOT/lib/libc.a"
+          echo "RISCV_TOOLCHAIN=$RISCV_TOOLCHAIN" >> "$GITHUB_ENV"
+          echo "RISCV_SYSROOT=$RISCV_SYSROOT" >> "$GITHUB_ENV"
           mkdir -p build
           cat > build/riscv64-test-clang <<EOF
           #!/bin/sh
-          exec "$HOME/pli-deps-native/bin/clang" --target=riscv64-linux-musl \
-            --gcc-toolchain=/usr --sysroot="$HOME/pli-musl-riscv64" -fuse-ld=lld -static "\$@"
+          exec "$HOME/pli-deps-native/bin/clang" --target=riscv64-buildroot-linux-musl \
+            --gcc-toolchain="$RISCV_TOOLCHAIN" --sysroot="$RISCV_SYSROOT" -fuse-ld=lld -static "\$@"
           EOF
           chmod +x build/riscv64-test-clang
 
@@ -225,16 +228,16 @@ jobs:
             cmake -G Ninja -S . -B build/cmake \
               -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" \
               -DPLI_HOST_LLVM_TOOLS_DIR="$HOME/pli-deps-native/bin" \
-              -DPLI_MUSL_ROOT="$HOME/pli-musl-riscv64" \
-              -DPLI_GCC_TOOLCHAIN=/usr \
+              -DPLI_MUSL_ROOT="$RISCV_SYSROOT" \
+              -DPLI_GCC_TOOLCHAIN="$RISCV_TOOLCHAIN" \
               -DPLI_TEST_CLANG="$PWD/build/riscv64-test-clang" \
               -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 \
               -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-              -DCMAKE_C_COMPILER_TARGET=riscv64-linux-musl \
-              -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-musl \
-              -DCMAKE_SYSROOT="$HOME/pli-musl-riscv64" \
-              -DCMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN=/usr \
-              -DCMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN=/usr \
+              -DCMAKE_C_COMPILER_TARGET=riscv64-buildroot-linux-musl \
+              -DCMAKE_CXX_COMPILER_TARGET=riscv64-buildroot-linux-musl \
+              -DCMAKE_SYSROOT="$RISCV_SYSROOT" \
+              -DCMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN="$RISCV_TOOLCHAIN" \
+              -DCMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN="$RISCV_TOOLCHAIN" \
               -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -static" \
               -DCMAKE_BUILD_TYPE=Release -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
           else
@@ -253,9 +256,9 @@ jobs:
         if: matrix.platdir == 'linux-riscv64'
         run: |
           sudo update-binfmts --enable qemu-riscv64
-          qemu-riscv64-static ./build/cmake/pli version
+          qemu-riscv64-static ./build/cmake/pli --version
           # The unmodified runner also executes emitted RISC-V programs directly.
-          ./build/cmake/pli version
+          ./build/cmake/pli --version
 
       # A red suite blocks the release: a tag can point at any commit, so the
       # pull-request gate in build.yml is not enough (A5).
@@ -268,6 +271,11 @@ jobs:
           # --output-on-failure: ctest captures the runner's stdout, so without
           # it a red suite reports only "pli-tests (Failed)" and the failing
           # test names never reach the log.
+          # QEMU cross tests share the x86_64 host; bound the nested runner so
+          # emulated compile/link jobs do not multiply into avoidable timeouts.
+          if [ "${{ matrix.platdir }}" = "linux-riscv64" ]; then
+            export JOBS=2
+          fi
           if [ "${{ runner.os }}" = "Windows" ]; then
             ctest --test-dir build/cmake -j$NUMBER_OF_PROCESSORS --output-on-failure
           else

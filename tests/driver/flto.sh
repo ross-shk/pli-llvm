@@ -44,6 +44,13 @@ no_clang() {
     ok=0
   fi
 }
+no_abi_warning() {
+  # Every RISC-V LTO unit and the backend link must retain the selected ABI.
+  if printf '%s\n' "$2" | grep -q "ABI can't be used"; then
+    echo "FAIL: $1 lost the selected floating-point ABI"
+    ok=0
+  fi
+}
 is_bitcode() {
   # An LTO object is LLVM bitcode, not a native object.
   if command -v llvm-bcanalyzer >/dev/null 2>&1; then
@@ -79,6 +86,7 @@ is_bitcode "$OUT.full.o" "full-lto object"
 cmd=$($PLI "$OUT.pli" -o "$OUT.thin$EXE" --flto=thin -v 2>&1) \
   || { echo "FAIL: thin-lto compile+link"; ok=0; }
 no_clang "thin-lto link -v" "$cmd"
+no_abi_warning "thin-lto link" "$cmd"
 check "thin run" "$($OUT.thin$EXE)" "PASS flto"
 
 $PLI "$OUT.pli" -o "$OUT.full$EXE" --flto=full \
@@ -97,8 +105,9 @@ cat > "$OUT.main.pli" <<'EOF'
     put skip list('PASS flto', flto_lib(21));
  end flto_main2;
 EOF
-$PLI "$OUT.lib.pli" "$OUT.main.pli" -o "$OUT.multi$EXE" --flto=thin \
+cmd=$($PLI "$OUT.lib.pli" "$OUT.main.pli" -o "$OUT.multi$EXE" --flto=thin 2>&1) \
   || { echo "FAIL: multi-unit thin-lto"; ok=0; }
+no_abi_warning "multi-unit thin-lto" "$cmd"
 check "multi thin run" "$($OUT.multi$EXE)" "PASS flto 42"
 
 [ "$ok" -eq 1 ] && echo PASS

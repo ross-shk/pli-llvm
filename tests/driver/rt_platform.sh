@@ -66,6 +66,8 @@ cat > "$OUT.plat.c" <<'EOF'
 #include "platform/posix/rt_plat.c"
 #if defined(__aarch64__) || defined(__arm64__)
 #include "platform/posix/aarch64/rt_fiber_asm.c"
+#elif defined(__riscv) && __riscv_xlen == 64
+#include "platform/posix/riscv64/rt_fiber_asm.c"
 #elif defined(__x86_64__)
 #include "platform/posix/x86_64/rt_fiber_asm.c"
 #else

@@ -4,9 +4,10 @@
 # scripts/fetch_llvm_static.sh — fetch + verify + extract the hermetic static
 # LLVM stash (scripts/llvm_static.pins) into a prefix, without compiling.
 #
-# The stash is a per-platform tarball published on the DEPS_TAG release
-# (see .github/workflows/llvm-deps.yml). This is the ONLY script normal CI
-# and dev machines run for the toolchain; a source build happens only when a
+# The stash is a per-platform tarball published on the selected DEPS_TAG release
+# (RISC-V uses DEPS_TAG_LINUX_RISCV64; see .github/workflows/llvm-deps.yml).
+# This is the ONLY script normal CI and dev machines run for the toolchain; a
+# source build happens only when a
 # pin is bumped (build_llvm_static.sh --pack).
 #
 # Usage: fetch_llvm_static.sh --prefix <dir>
@@ -55,7 +56,11 @@ fi
 
 # Read pins. LLVM_VER, DEPS_TAG from the [meta] header; sha per platform row.
 LLVM_VER=$(awk -F= '/^LLVM_VER=/{print $2; exit}' "$PINS")
-DEPS_TAG=${PLI_DEPS_TAG:-$(awk -F= '/^DEPS_TAG=/{print $2; exit}' "$PINS")}
+DEPS_TAG_PIN=$(awk -F= '/^DEPS_TAG=/{print $2; exit}' "$PINS")
+if [ "$PLAT" = "linux-riscv64" ]; then
+  DEPS_TAG_PIN=$(awk -F= '/^DEPS_TAG_LINUX_RISCV64=/{print $2; exit}' "$PINS")
+fi
+DEPS_TAG=${PLI_DEPS_TAG:-$DEPS_TAG_PIN}
 SHA=$(awk -v p="$PLAT" '$1==p {print $2}' "$PINS")
 [ -n "$LLVM_VER" ] && [ -n "$DEPS_TAG" ] || { echo "fetch_llvm_static.sh: pins missing LLVM_VER/DEPS_TAG" >&2; exit 2; }
 [ -n "$SHA" ] || { echo "fetch_llvm_static.sh: no stash pin for $PLAT (run llvm-deps promotion first)" >&2; exit 2; }

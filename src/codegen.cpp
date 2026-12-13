@@ -207,6 +207,18 @@ std::string checkPlatformSeamComplete(const llvm::Module& M) {
 
 bool emitLTOObject(llvm::Module& M, llvm::TargetMachine& TM, llvm::raw_pwrite_stream& out,
                    bool thin, const std::string& optLevel, std::string& err) {
+  // Preserve the selected RISC-V target in every unit. The runtime is linked
+  // only into MAIN, so without these stamps library units lack lp64d and lld
+  // rejects their ELF objects; the backend also needs a function-level fallback
+  // when the portable runtime's build-host attributes were stripped.
+  if (llvm::Triple(M.getTargetTriple()).getArch() == llvm::Triple::riscv64) {
+    M.setModuleFlag(llvm::Module::Error, "target-abi",
+                    llvm::MDString::get(M.getContext(), "lp64d"));
+    for (auto& F : M) {
+      F.addFnAttr("target-cpu", TM.getTargetCPU());
+      F.addFnAttr("target-features", TM.getTargetFeatureString());
+    }
+  }
   // Run the LTO pre-link pipeline (mirrors clang -flto): per-module LTO phase
   // plus, for ThinLTO, the summary the linker needs. A bare ThinLTO module
   // flag with no summary mislinks (silent empty link / backend crash).

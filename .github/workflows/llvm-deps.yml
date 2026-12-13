@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM
 # CI: build the hermetic static LLVM toolchain ONCE per platform and stash it
-# on the llvm-deps release. Manual (workflow_dispatch) only — normal CI and
+# on the selected llvm-deps release (RISC-V has a separate musl tag).
+# Manual (workflow_dispatch) only — normal CI and
 # dev machines fetch the stash via scripts/fetch_llvm_static.sh and never
 # compile LLVM. After a run, paste the printed sha256s into
 # scripts/llvm_static.pins and commit pins + stash together.
@@ -138,15 +139,29 @@ jobs:
         if: matrix.plat == 'linux-riscv64'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang gcc-riscv64-linux-gnu g++-riscv64-linux-gnu libc6-dev-riscv64-cross
-          echo "CC=clang --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
-          echo "CXX=clang++ --target=riscv64-linux-gnu" >> "$GITHUB_ENV"
-          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=riscv64-linux-gnu -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=riscv64-linux-gnu -DLLVM_NATIVE_TOOL_DIR=$HOME/pli-llvm-native/bin -DLLVM_HOST_TRIPLE=riscv64-linux-gnu" >> "$GITHUB_ENV"
+          sudo apt-get install -y clang
+          # Every archive in this stash must use the same musl C/C++ runtime.
+          RISCV_TOOLCHAIN="$HOME/pli-riscv64-musl"
+          RISCV_SYSROOT="$RISCV_TOOLCHAIN/riscv64-buildroot-linux-musl/sysroot"
+          RISCV_ARCHIVE=riscv64-lp64d--musl--stable-2024.05-1.tar.xz
+          RISCV_SHA256=481c9353467f42d02edf9080954b3c14a75ff7c19ed9e8fbf9cfa67d028587d3
+          curl -fLsS --retry 3 -o "$RISCV_ARCHIVE" \
+            "https://toolchains.bootlin.com/downloads/releases/toolchains/riscv64-lp64d/tarballs/$RISCV_ARCHIVE"
+          printf '%s  %s\n' "$RISCV_SHA256" "$RISCV_ARCHIVE" | sha256sum -c -
+          mkdir -p "$RISCV_TOOLCHAIN"
+          tar -xJf "$RISCV_ARCHIVE" -C "$RISCV_TOOLCHAIN" --strip-components=1
+          TARGET=riscv64-buildroot-linux-musl
+          echo "CC=clang --target=$TARGET --gcc-toolchain=$RISCV_TOOLCHAIN --sysroot=$RISCV_SYSROOT -fuse-ld=lld" >> "$GITHUB_ENV"
+          echo "CXX=clang++ --target=$TARGET --gcc-toolchain=$RISCV_TOOLCHAIN --sysroot=$RISCV_SYSROOT -fuse-ld=lld" >> "$GITHUB_ENV"
+          echo "CMAKE_EXTRA_FLAGS=-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 -DCMAKE_C_COMPILER=clang -DCMAKE_C_COMPILER_TARGET=$TARGET -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_COMPILER_TARGET=$TARGET -DCMAKE_ASM_COMPILER=clang -DCMAKE_ASM_COMPILER_TARGET=$TARGET -DCMAKE_SYSROOT=$RISCV_SYSROOT -DCMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN=$RISCV_TOOLCHAIN -DCMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN=$RISCV_TOOLCHAIN -DCMAKE_ASM_COMPILER_EXTERNAL_TOOLCHAIN=$RISCV_TOOLCHAIN -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=lld -DLLVM_NATIVE_TOOL_DIR=$HOME/pli-llvm-native/bin -DLLVM_HOST_TRIPLE=$TARGET" >> "$GITHUB_ENV"
 
       - name: Resolve stash name
         run: |
           LLVM_VER=$(awk -F= '/^LLVM_VER=/{print $2; exit}' scripts/llvm_static.pins)
           DEPS_TAG=$(awk -F= '/^DEPS_TAG=/{print $2; exit}' scripts/llvm_static.pins)
+          if [ "${{ matrix.plat }}" = "linux-riscv64" ]; then
+            DEPS_TAG=$(awk -F= '/^DEPS_TAG_LINUX_RISCV64=/{print $2; exit}' scripts/llvm_static.pins)
+          fi
           ASSET=llvm-static-$LLVM_VER-${{ matrix.plat }}.tar.zst
           echo "ASSET=$ASSET" >> "$GITHUB_ENV"
           echo "DEPS_TAG=$DEPS_TAG" >> "$GITHUB_ENV"

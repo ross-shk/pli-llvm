@@ -10,7 +10,7 @@
 set -u
 PLI=${PLI:-./build/cmake/pli}
 CLANG=${CLANG:-clang}
-READOBJ=$(dirname "$CLANG")/llvm-readobj        # derive from CLANG dir
+READOBJ=$("$CLANG" --print-prog-name=llvm-readobj) # resolve wrapper toolchains
 OUT=tests/driver/out/macos_cross
 mkdir -p tests/driver/out "$OUT"
 ok=1
