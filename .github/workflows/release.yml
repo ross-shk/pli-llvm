@@ -15,6 +15,18 @@ on:
         description: "Existing tag to build and publish (e.g. v0.2.0)"
         required: false
         type: string
+      platform:
+        description: "Platform to rebuild"
+        required: false
+        type: choice
+        default: all
+        options:
+          - all
+          - linux-x86_64
+          - linux-aarch64
+          - linux-riscv64
+          - darwin-arm64
+          - windows-x86_64
       publish:
         description: "Publish a GitHub Release after building artifacts"
         required: false
@@ -22,31 +34,44 @@ on:
         default: true
 
 jobs:
+  select:
+    # Generate the matrix before build jobs start; job-level if cannot use matrix.
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - id: select
+        env:
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          platforms = [
+              {"os": "ubuntu-latest", "asset": "pli-linux-x86_64", "platdir": "linux-x86_64"},
+              {"os": "ubuntu-24.04-arm", "asset": "pli-linux-aarch64", "platdir": "linux-aarch64"},
+              # Cross-compile RISC-V on x86_64 Ubuntu; QEMU runs it below.
+              {"os": "ubuntu-24.04", "asset": "pli-linux-riscv64", "platdir": "linux-riscv64"},
+              {"os": "macos-latest", "asset": "pli-darwin-arm64", "platdir": "darwin-arm64"},
+              {"os": "windows-latest", "asset": "pli-windows-x86_64", "platdir": "windows-x86_64"},
+          ]
+          selected = os.environ["PLATFORM"]
+          include = [p for p in platforms if selected == "all" or p["platdir"] == selected]
+          if not include:
+              raise SystemExit(f"unknown release platform: {selected}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("matrix=" + json.dumps({"include": include}, separators=(",", ":")) + "\n")
+          PY
+
   build:
+    needs: select
     defaults:
       run:
         shell: bash
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            asset: pli-linux-x86_64
-            platdir: linux-x86_64
-          - os: ubuntu-24.04-arm
-            asset: pli-linux-aarch64
-            platdir: linux-aarch64
-          # Cross-compile on x86_64 Ubuntu; hosted RISC-V runners are not
-          # available. QEMU below runs the compiler and its test programs.
-          - os: ubuntu-24.04
-            asset: pli-linux-riscv64
-            platdir: linux-riscv64
-          - os: macos-latest
-            asset: pli-darwin-arm64
-            platdir: darwin-arm64
-          - os: windows-latest
-            asset: pli-windows-x86_64
-            platdir: windows-x86_64
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     env:
       # Explicit stash platform: uname/PROCESSOR_* can report x64 under
@@ -260,6 +285,18 @@ jobs:
           # The unmodified runner also executes emitted RISC-V programs directly.
           ./build/cmake/pli --version
 
+      # Exercise the historically fragile cross paths before the long suite.
+      - name: RISC-V release preflight
+        if: matrix.platdir == 'linux-riscv64'
+        run: |
+          export PLI="$PWD/build/cmake/pli"
+          export CLANG="$PWD/build/riscv64-test-clang"
+          export JOBS=2
+          for test in release_cross llvm_deps_cross llvm_deps_msvc_o1 flto macos_cross \
+              rt_platform task_record lifetime_asan storage_asan tasking_tsan range_facts; do
+            python3 tests/run_tests.py "driver/$test.sh" || exit 1
+          done
+
       # A red suite blocks the release: a tag can point at any commit, so the
       # pull-request gate in build.yml is not enough (A5).
       - name: Test
@@ -278,6 +315,10 @@ jobs:
           fi
           if [ "${{ runner.os }}" = "Windows" ]; then
             ctest --test-dir build/cmake -j$NUMBER_OF_PROCESSORS --output-on-failure
+          elif [ "${{ matrix.platdir }}" = "linux-riscv64" ]; then
+            # Stream individual results instead of hiding progress for the whole run.
+            export JOBS=2
+            ctest --test-dir build/cmake -j2 -V --output-on-failure
           else
             ctest --test-dir build/cmake -j$(nproc 2>/dev/null || sysctl -n hw.ncpu) --output-on-failure
           fi

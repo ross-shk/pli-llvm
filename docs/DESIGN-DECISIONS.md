@@ -15290,3 +15290,18 @@ The next link exposed two more instances of the same target-propagation error. T
 **Consequences.** Sanitizer drivers compile with the same host tools, target sysroot, and architecture as the rest of the cross suite. Where the target compiler-rt sanitizer runtime is absent, they report their existing explicit SKIP instead of failing on an unrelated loader or assembler error. Native sanitizer selection is unchanged.
 
 **Rejected.** Installing a RISC-V dynamic loader on the host would merely allow the wrong target Clang to execute and would not repair the host-architecture assembly selection. Disabling every sanitizer driver for cross builds would discard configurations that do have target sanitizer runtimes. Keying wrapper support to a particular filename would preserve the original ambiguity.
+
+## ADR-416 — Make release retries targeted and cross-test feedback early
+
+**Context.** The RISC-V release fixes required new commits and tag updates. Every tag update launched all five platform builds, including four platforms that had already passed, and a QEMU CTest run hid individual results until the entire suite finished. Consequently, a small cross-harness error could take more than an hour to surface, and correcting it forced unrelated successful builds to run again. Manual artifact publication avoided another rebuild for v1.0a but is not a repeatable default release path.
+
+**Decision.**
+
+- Add a `workflow_dispatch` platform choice covering `all` and the five release platform directories. Default it to `all`; a manual selection filters the matrix to that platform, while tag pushes always retain the complete five-platform release. A selected publish uploads that run's selected artifacts to the existing release without rebuilding unrelated platforms.
+- Run a RISC-V-only preflight before CTest. It invokes the release/dependency guards, Thin-LTO, macOS tool discovery, platform assembly, FIFO handling, sanitizer setup, and the 17-case range-facts differential through the real test runner, stopping at the first failure. The complete suite still runs afterward and remains mandatory.
+- Use verbose CTest for RISC-V with `JOBS=2`, so completed test results and failures appear during the run rather than only at its end. Other platforms retain their existing CTest behavior.
+- Guard the selector, preflight, and verbose RISC-V invocation in `release_cross.sh`.
+
+**Consequences.** A future RISC-V-only correction can be dispatched without rebuilding the other four targets. The fragile paths exercised during v1.0a now fail within minutes instead of after the full suite, and logs show live progress. The release gate does not lose coverage: a selected platform must still pass its complete suite and smoke tests before its artifacts can publish.
+
+**Rejected.** Reusing binaries across source commits would detach artifacts from the reviewed source and require a new provenance model. Weakening or skipping the full suite would trade correctness for speed. Solving the problem with manual uploads leaves the same repetitive failure cycle in place and bypasses the workflow's normal artifact path.

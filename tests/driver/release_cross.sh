@@ -35,20 +35,14 @@ grep -Fq -- 'target_link_options(pli PRIVATE --target=${_pli_musl_target}' "$CMA
 for asset in \
   pli-linux-x86_64 pli-linux-aarch64 pli-linux-riscv64 \
   pli-darwin-arm64 pli-windows-x86_64; do
-  grep -Fq -- "asset: $asset" "$WORKFLOW" || fail "release matrix lacks $asset"
+  grep -Fq -- "\"asset\": \"$asset\"" "$WORKFLOW" || fail "release matrix lacks $asset"
 done
-if grep -Fq -- 'asset: pli-windows-arm64' "$WORKFLOW"; then
+if grep -Fq -- '"asset": "pli-windows-arm64"' "$WORKFLOW"; then
   fail "release matrix still includes deferred Windows ARM64"
 fi
 # Ubuntu 26.04 dropped qemu-user-static; keep RISC-V on the supported LTS image.
-awk '
-  { sub(/\r$/, "") }
-  /- os:/ { os=$3 }
-  /asset: pli-linux-riscv64/ { found=(os == "ubuntu-24.04") }
-  END { exit !found }
-' "$WORKFLOW" || fail "RISC-V release is not pinned to Ubuntu 24.04 with qemu-user-static"
-grep -Fq -- 'platdir: linux-riscv64' "$WORKFLOW" \
-  || fail "release matrix lacks the RISC-V platform directory"
+grep -Fq -- '"os": "ubuntu-24.04", "asset": "pli-linux-riscv64", "platdir": "linux-riscv64"' "$WORKFLOW" \
+  || fail "RISC-V release is not pinned to Ubuntu 24.04 with qemu-user-static"
 grep -Fq -- 'riscv64-lp64d--musl--stable-2024.05-1.tar.xz' "$WORKFLOW" \
   || fail "RISC-V release does not use a complete musl C++ cross toolchain"
 grep -Fq -- '481c9353467f42d02edf9080954b3c14a75ff7c19ed9e8fbf9cfa67d028587d3' "$WORKFLOW" \
@@ -88,6 +82,21 @@ grep -Fq -- 'export JOBS=2' "$WORKFLOW" \
   || fail "RISC-V release tests do not bound nested runner parallelism"
 grep -Fq -- 'if: github.event_name == '"'"'push'"'"' || inputs.publish' "$WORKFLOW" \
   || fail "tag-push builds do not enable the publish job"
+grep -Fq -- 'description: "Platform to rebuild"' "$WORKFLOW" \
+  || fail "manual releases cannot select a single platform"
+grep -Fq -- 'matrix: ${{ fromJSON(needs.select.outputs.matrix) }}' "$WORKFLOW" \
+  || fail "the release matrix does not honor the platform selector"
+grep -Fq -- 'matrix: ${{ steps.select.outputs.matrix }}' "$WORKFLOW" \
+  || fail "the setup job does not expose the filtered release matrix"
+if grep -Fq -- "if: github.event_name == 'push' || inputs.platform == 'all' || matrix.platdir == inputs.platform" "$WORKFLOW"; then
+  fail "job-level if cannot use the matrix context before matrix expansion"
+fi
+grep -Fq -- 'name: RISC-V release preflight' "$WORKFLOW" \
+  || fail "RISC-V has no fast cross-release preflight"
+grep -Fq -- 'python3 tests/run_tests.py "driver/$test.sh" || exit 1' "$WORKFLOW" \
+  || fail "RISC-V preflight does not stop at the first failing driver"
+grep -Fq -- 'ctest --test-dir build/cmake -j2 -V --output-on-failure' "$WORKFLOW" \
+  || fail "RISC-V CTest does not stream verbose test progress"
 grep -Fq -- 'RANGE_FACTS_TIMEOUT = 420' "$RUNNER" \
   || fail "the 17-case range-facts driver lacks its measured cross-test budget"
 grep -Fq -- 'elif self.name == "range_facts":' "$RUNNER" \
