@@ -5136,6 +5136,11 @@ void IRGen::allocaLocals(HProc* p) {
         emitAssignChar(a, i64(s->ty.len), g, i64(0));
       }
     }
+    // An automatic POINTER/OFFSET locator with no explicit INITIAL starts null,
+    // like a STATIC locator (rule (8)): an uninitialized locator is null, so
+    // `if p = null() then allocate x set(p);` works for automatic locators too.
+    if ((s->ty.isPointer() || s->ty.isOffset()) && !s->ty.isArray() && !s->initExpr)
+      b_.CreateStore(llvm::ConstantPointerNull::get(b_.getPtrTy()), a);
   }
   // Pass 2: dynamic (runtime-extent) arrays (rules (12),(13)). Evaluate the
   // upper bound at entry, allocate a runtime-sized element buffer, and record

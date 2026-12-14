@@ -1,0 +1,21 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+  /* ALLOCATE on BASED with an automatic (non-STATIC) POINTER locator: the
+     locator starts null, so `if R = null() then allocate NODE set(R);`
+     allocates and stores the block address in R. A STATIC locator works
+     because static storage is zero-initialised; an automatic locator must
+     be initialised to null too, otherwise it holds garbage and the
+     ALLOCATE is skipped (issue #3). */
+  allocate_auto_pointer: procedure options(main);
+     dcl R pointer;
+     dcl 1 NODE based(R),
+         2 VALUE fixed bin(31);
+     if R = null() then allocate NODE set(R);
+     NODE.VALUE = 42;
+     put skip list('VALUE:', NODE.VALUE);
+     if NODE.VALUE ^= 42 then do;
+        put skip list('FAIL allocate_auto_pointer');
+        stop;
+     end;
+     put skip list('PASS allocate_auto_pointer');
+  end allocate_auto_pointer;
