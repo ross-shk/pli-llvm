@@ -86,6 +86,8 @@ grep -Fq -- 'update-binfmts --enable qemu-riscv64' "$WORKFLOW" \
   || fail "RISC-V CTest does not enable QEMU binfmt execution"
 grep -Fq -- 'export JOBS=2' "$WORKFLOW" \
   || fail "RISC-V release tests do not bound nested runner parallelism"
+grep -Fq -- 'if: github.event_name == '"'"'push'"'"' || inputs.publish' "$WORKFLOW" \
+  || fail "tag-push builds do not enable the publish job"
 grep -Fq -- 'RANGE_FACTS_TIMEOUT = 420' "$RUNNER" \
   || fail "the 17-case range-facts driver lacks its measured cross-test budget"
 grep -Fq -- 'elif self.name == "range_facts":' "$RUNNER" \
