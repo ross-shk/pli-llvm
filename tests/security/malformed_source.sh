@@ -20,29 +20,29 @@ cases = {
         b" main: proc options(main);\n"
         b" dcl x fixed bin(31);\x00\n"
         b" end main;\n"
-    ), True),
+    ), "error:"),
     "invalid_utf8": ((
         b" main: proc options(main);\n"
         b" dcl \xff fixed bin(31);\n"
         b" end main;\n"
-    ), True),
+    ), "invalid character (0xff)"),
     "unterminated_comment": ((
         b" main: proc options(main);\n"
         b" /* this comment never ends\n"
         b" end main;\n"
-    ), True),
+    ), "unterminated comment"),
     "unterminated_string": ((
         b" main: proc options(main);\n"
         b" put list('this string never ends);\n"
         b" end main;\n"
-    ), True),
+    ), "unterminated string constant"),
     # A large valid constant may be accepted, but must not exhaust the parser.
     "oversized_number": ((
         b" main: proc options(main);\n"
         b" dcl x fixed bin(31);\n"
         b" x = " + b"9" * 10000 + b";\n"
         b" end main;\n"
-    ), False),
+    ), None),
 }
 crash_markers = (
     "assertion failed",
@@ -53,7 +53,7 @@ crash_markers = (
 )
 failures = 0
 
-for name, (source, must_reject) in cases.items():
+for name, (source, diagnostic) in cases.items():
     path = out / (name + ".pli")
     path.write_bytes(source)
     try:
@@ -79,11 +79,18 @@ for name, (source, must_reject) in cases.items():
         print("FAIL malformed_source: %s reported a compiler crash" % name)
         print(text[:2000])
         failures += 1
-    elif must_reject and result.returncode == 0:
+    elif diagnostic and result.returncode == 0:
         print("FAIL malformed_source: %s was accepted" % name)
         failures += 1
     elif result.returncode != 0 and not text.strip():
         print("FAIL malformed_source: %s had no diagnostic" % name)
+        failures += 1
+    elif diagnostic and diagnostic not in lower:
+        print("FAIL malformed_source: %s had the wrong diagnostic" % name)
+        print(text[:2000])
+        failures += 1
+    elif diagnostic and (name + ".pli:") not in text:
+        print("FAIL malformed_source: %s had no source location" % name)
         failures += 1
 
 if failures:
