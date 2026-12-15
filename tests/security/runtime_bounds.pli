@@ -1,0 +1,68 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* Range traps must contain invalid accesses and preserve
+    adjacent state. */
+ runtime_bounds: procedure options(main);
+    declare a(4) fixed bin(31);
+    declare guard fixed bin(31) init(4242);
+    declare i fixed bin(31);
+    declare hits fixed bin(31);
+    declare s char(8) init('abcdefgh');
+    declare r char(4);
+
+    do i = 1 to 4;
+       a(i) = i * 10;
+    end;
+    hits = 0;
+    on subscriptrange hits = hits + 1;
+    on stringrange hits = hits + 100;
+
+    i = 0;
+    a(i) = 91;
+    if hits ^= 1 then do;
+       put skip list('FAIL low subscript trap', hits);
+       stop;
+    end;
+    if a(1) ^= 91 then do;
+       put skip list('FAIL low subscript clamp', a(1));
+       stop;
+    end;
+
+    i = 5;
+    a(i) = 94;
+    if hits ^= 2 then do;
+       put skip list('FAIL high subscript trap', hits);
+       stop;
+    end;
+    if a(4) ^= 94 then do;
+       put skip list('FAIL high subscript clamp', a(4));
+       stop;
+    end;
+    if guard ^= 4242 then do;
+       put skip list('FAIL adjacent state modified', guard);
+       stop;
+    end;
+
+    (stringrange):
+       r = substr(s, 0, 4);
+    if hits ^= 102 then do;
+       put skip list('FAIL low substring trap', hits);
+       stop;
+    end;
+    (stringrange):
+       r = substr(s, 7, 20);
+    if hits ^= 202 then do;
+       put skip list('FAIL high substring trap', hits);
+       stop;
+    end;
+    if r ^= 'gh  ' then do;
+       put skip list('FAIL substring clamp', r);
+       stop;
+    end;
+    if s ^= 'abcdefgh' then do;
+       put skip list('FAIL source string modified', s);
+       stop;
+    end;
+
+    put skip list('PASS runtime_bounds');
+ end runtime_bounds;
