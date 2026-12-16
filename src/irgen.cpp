@@ -5137,8 +5137,8 @@ void IRGen::allocaLocals(HProc* p) {
       }
     }
     // An automatic POINTER/OFFSET locator with no explicit INITIAL starts null,
-    // like a STATIC locator (whose global storage is zero-initialised). An
-    // uninitialized automatic locator otherwise holds garbage, so
+    // like a STATIC locator (rule (8), whose global storage is zero-initialised).
+    // Otherwise the automatic locator holds garbage, so
     // `if p = null() then allocate x set(p);` skips the ALLOCATE and later
     // dereferences a wild pointer (issue #3).
     if ((s->ty.isPointer() || s->ty.isOffset()) && !s->ty.isArray() && !s->initExpr)
