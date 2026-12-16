@@ -1,0 +1,2 @@
+CHECK: bad_type_confusion.pli:7:5: error: assignment:
+CHECK: conversion from FIXED BINARY.*to POINTER.*\(86\)

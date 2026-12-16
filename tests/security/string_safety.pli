@@ -1,0 +1,29 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* CWE-120 and CWE-134 equivalents: copies clip and percent
+    sequences are data, not formatting instructions. */
+ string_safety: procedure options(main);
+    declare 1 buffer,
+            2 small char(4),
+            2 guard char(4) init('SAFE');
+    declare payload char(16) init('%n %s %x %p');
+    declare rendered char(16);
+
+    buffer.small = 'ABCDEFGH';
+    if buffer.small ^= 'ABCD' then do;
+       put skip list('FAIL bounded copy', buffer.small);
+       stop;
+    end;
+    if buffer.guard ^= 'SAFE' then do;
+       put skip list('FAIL copy overwrote guard', buffer.guard);
+       stop;
+    end;
+
+    put string(rendered) edit(payload)(a(16));
+    if rendered ^= payload then do;
+       put skip list('FAIL format interpretation', rendered);
+       stop;
+    end;
+
+    put skip list('PASS string_safety');
+ end string_safety;

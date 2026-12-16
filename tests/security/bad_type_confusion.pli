@@ -1,0 +1,8 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* CWE-843: an integer must not be reinterpreted as a pointer. */
+ bad_type_confusion: procedure options(main);
+    declare p pointer;
+    declare x fixed bin(31) init(42);
+    p = x;
+ end bad_type_confusion;

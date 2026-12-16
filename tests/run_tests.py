@@ -397,7 +397,7 @@ class Runner:
         import os as _os
         env = dict(_os.environ, PLI=PLI, CLANG=CLANG)
         budget = driver_timeout()
-        if self.name in ("storage_asan", "tasking_tsan"):
+        if self.name in ("storage_asan", "tasking_tsan", "sanitizer_detection"):
             budget = max(budget, SANITIZER_TIMEOUT)
         elif self.name == "peephole_fuzz":
             budget = max(budget, FUZZ_TIMEOUT)
