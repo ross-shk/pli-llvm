@@ -1,0 +1,4 @@
+CHECK: define internal void @PLI_checked_arith_weights
+CHECK: call {{.*}}@llvm\.sadd\.with\.overflow\.i32
+CHECK: br i1 %ovf, label %ov\.trap\.[0-9]+, label %ov\.ok\.[0-9]+, !prof ![0-9]+
+CHECK: !{!"branch_weights", i32 1, i32 99}

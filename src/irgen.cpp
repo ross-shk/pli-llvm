@@ -4147,7 +4147,10 @@ llvm::Value* IRGen::checkedArith(Tok op, llvm::Value* a, llvm::Value* b, bool de
   llvm::BasicBlock* trapBB =
       llvm::BasicBlock::Create(ctx_, "ov.trap." + std::to_string(seq), curFn_);
   llvm::BasicBlock* okBB = llvm::BasicBlock::Create(ctx_, "ov.ok." + std::to_string(seq), curFn_);
-  b_.CreateCondBr(bad, trapBB, okBB);
+  // Keep the exceptional arithmetic edge statically cold in block layout.
+  llvm::MDBuilder mdb(ctx_);
+  b_.CreateCondBr(bad, trapBB, okBB)
+      ->setMetadata(llvm::LLVMContext::MD_prof, mdb.createBranchWeights({1, 99}));
   b_.SetInsertPoint(trapBB);
   if (foverOn)
     emitCondTrap(Stmt::kFixedoverflowCondKey, "pli_fixedoverflow", okBB);
@@ -5080,6 +5083,30 @@ void IRGen::allocaLocals(HProc* p) {
       ai->setMetadata(llvm::LLVMContext::MD_noalias, llvm::MDNode::get(ctx_, {scope}));
     }
     symAddr_[s] = a;
+    // Constant lower bounds fold into a per-symbol biased base, so a scaled
+    // index can use the target's register+register addressing mode (ADR-418).
+    if (s->ty.isArray() && !s->ty.isDynamic() && !s->isStatic && !s->external &&
+        !s->basedBase && !s->basedNoPtr && !s->controlled && !s->definedBase) {
+      bool constant = true;
+      long long stride = 1, bias = 0;
+      for (size_t k = s->ty.dims.size(); k-- > 0;) {
+        const Dim& d = s->ty.dims[k];
+        if (d.dyn || d.lbDyn || d.adj) {
+          constant = false;
+          break;
+        }
+        bias += (long long)d.lb * stride;
+        stride *= (long long)d.ub - d.lb + 1;
+      }
+      if (constant && bias != 0) {
+        long long elemSz = (long long)mod_.getDataLayout()
+                               .getTypeAllocSize(llvmTy(s->ty.elementType()))
+                               .getFixedValue();
+        // No inbounds: the biased pointer may lie before the alloca object.
+        biasedBase_[s] = b_.CreateGEP(b_.getInt8Ty(), a, {i64(-bias * elemSz)},
+                                      s->irName.substr(1) + ".bias");
+      }
+    }
     // Constant scalar INITIAL/VALUE stores at once (rule 26): dynamic bound
     // expressions below load locals, and the store must dominate those loads
     // even without optimization. emitInitials skips these (same helper).
@@ -6317,6 +6344,7 @@ void IRGen::emitProc(HProc* p) {
   stmtBlocks_.clear();
   onScopes_.clear();
   symAddr_.clear();
+  biasedBase_.clear();
   structRetPtr_ = nullptr;
   ctlImplicitAlloc_.clear();
   ctlAddrHoist_.clear();
@@ -7361,6 +7389,7 @@ void IRGen::emitOnHandlers(HProgram& prog) {
       stmtBlocks_.clear();
       onScopes_.clear();
       symAddr_.clear();
+      biasedBase_.clear();
       loopExitBlocks_.clear();
       loopContBlocks_.clear();
       ctlImplicitAlloc_.clear(); // a handler allocates/frees nothing implicitly
@@ -8873,7 +8902,8 @@ void IRGen::emitAssign(HStmt* s) {
       // An array of structures target arr(i).x = e (rules 124,126): subscript
       // to the element structure, then store through the member path.
       if (t->sym->ty.isArray()) {
-        llvm::Value* elem = arrayElementAddr(t->sym->ty, addressOf(t->sym), t->args, s->loc);
+        llvm::Value* elem =
+            arrayElementAddr(t->sym->ty, addressOf(t->sym), t->args, s->loc, {}, {}, t->sym);
         llvm::Value* addr = elementMemberAddr(t->sym, t->memberPath, elem);
         const Type& el = t->ty;
         bool packed = packedMemberPath(t->sym->ty.elementType(), t->memberPath);
@@ -12471,7 +12501,8 @@ llvm::Value* IRGen::argAddr(HExpr* a, const Type& pty, llvm::Type** dummyTy) {
     llvm::Value* elem =
         arrayElementAddr(a->sym->ty, addressOf(a->sym), a->args, a->loc,
                          dynUb_.count(a->sym) ? dynUb_[a->sym] : std::vector<llvm::Value*>(),
-                         dynLb_.count(a->sym) ? dynLb_[a->sym] : std::vector<llvm::Value*>());
+                         dynLb_.count(a->sym) ? dynLb_[a->sym] : std::vector<llvm::Value*>(),
+                         a->sym);
     // An element of a STATIC AREA array carries its own lazily created region
     // (rule (20)), like the whole-array path above: create it before the
     // callee can allocate from it.
@@ -13128,7 +13159,8 @@ llvm::Value* IRGen::taskEventAddr(HExpr* e, SourceLoc loc) {
   if (e->kind == HExpr::Subscript && e->sym) {
     if (!e->memberPath.empty()) {
       // A member of one element of an array of structures arr(i).ev.
-      llvm::Value* elem = arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, loc);
+      llvm::Value* elem =
+          arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, loc, {}, {}, e->sym);
       return elementMemberAddr(e->sym, e->memberPath, elem);
     }
     if (e->sym->controlled) {
@@ -13140,8 +13172,9 @@ llvm::Value* IRGen::taskEventAddr(HExpr* e, SourceLoc loc) {
     if (e->sym->ty.isDynamic())
       return arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, loc,
                               dynUb_.count(e->sym) ? dynUb_[e->sym] : std::vector<llvm::Value*>(),
-                              dynLb_.count(e->sym) ? dynLb_[e->sym] : std::vector<llvm::Value*>());
-    return arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, loc);
+                              dynLb_.count(e->sym) ? dynLb_[e->sym] : std::vector<llvm::Value*>(),
+                              e->sym);
+    return arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, loc, {}, {}, e->sym);
   }
   if (!e->memberPath.empty())
     return memberAddr(e->sym, e->memberPath, loc);
@@ -13599,7 +13632,7 @@ long long IRGen::arrayExtent(const Type& arr) {
 llvm::Value* IRGen::arrayElementAddr(const Type& arr, llvm::Value* base,
                                      const std::vector<HExprP>& idxs, SourceLoc,
                                      const std::vector<llvm::Value*>& dynUbs,
-                                     const std::vector<llvm::Value*>& dynLbs) {
+                                     const std::vector<llvm::Value*>& dynLbs, Symbol* owner) {
   const Type& el = arr.elementType();
   const size_t nAxes = arr.dims.size();
 
@@ -13661,6 +13694,14 @@ llvm::Value* IRGen::arrayElementAddr(const Type& arr, llvm::Value* base,
     return b_.CreateInBoundsGEP(llvmTy(el), base, {flat}, "aelem");
   }
 
+  // Constant lower bounds fold into a cached per-symbol biased base (ADR-418):
+  // accumulate raw idx_k * stride_k with no lower-bound subtract and address
+  // through the biased base when it matches this symbol's storage.
+  llvm::Value* biased = nullptr;
+  if (owner && !arr.isDynamic() && biasedBase_.count(owner) && symAddr_.count(owner) &&
+      symAddr_[owner] == base)
+    biased = biasedBase_[owner];
+
   // Emit every index and OR the per-axis out-of-bounds flags into one check,
   // accumulating the row-major flat offset (last axis is contiguous).
   llvm::Value* flat = i64(0);
@@ -13679,7 +13720,7 @@ llvm::Value* IRGen::arrayElementAddr(const Type& arr, llvm::Value* base,
       idx = clampIndex(i, i64(lb), i64(ub));
     }
     // intent: row-major flat offset = sum_k (idx_k - lb_k) * stride_k
-    llvm::Value* off = b_.CreateSub(idx, i64(lb), "off");
+    llvm::Value* off = biased ? idx : b_.CreateSub(idx, i64(lb), "off");
     // skipMul: stride 1 needs no multiply (strength reduction P1.2)
     llvm::Value* contrib = (stride == 1) ? off : b_.CreateMul(off, i64(stride), "scaled");
     // skipAdd: initial accumulator is 0 — skip the add (strength reduction)
@@ -13703,6 +13744,10 @@ llvm::Value* IRGen::arrayElementAddr(const Type& arr, llvm::Value* base,
 
     startBlock(okL);
   }
+  // The biased base may point before the alloca object, so keep the element
+  // GEP plain (no inbounds) on that path; nonzero-lb arrays use it.
+  if (biased)
+    return b_.CreateGEP(llvmTy(el), biased, {flat}, "aelem");
   llvm::Type* arrTy = llvm::ArrayType::get(llvmTy(el), (unsigned)arrayExtent(arr));
   return b_.CreateInBoundsGEP(arrTy, base, {i64(0), flat}, "aelem");
 }
@@ -14471,7 +14516,7 @@ Val IRGen::loadArrayElement(Symbol* sym, const std::vector<HExprP>& idxs, Source
   if (el.isArea() && sym->isStatic) {
     // A STATIC AREA array (rule (20)): every element owns a program-lifetime
     // region, created when that element is first used.
-    llvm::Value* addr = arrayElementAddr(sym->ty, addressOf(sym), idxs, loc);
+    llvm::Value* addr = arrayElementAddr(sym->ty, addressOf(sym), idxs, loc, {}, {}, sym);
     v.reg = b_.CreateCall(runtimeFn("pli_area_lazy"), {addr, i64(sym->areaSize)}, "arealz");
     return v;
   }
@@ -14482,7 +14527,8 @@ Val IRGen::loadArrayElement(Symbol* sym, const std::vector<HExprP>& idxs, Source
       llvm::Value* base = locPtr ? emitExpr(locPtr).reg : addressOf(sym);
       llvm::Value* elemAddr = arrayElementAddr(
           sym->ty, base, idxs, loc, dynUb_.count(sym) ? dynUb_[sym] : std::vector<llvm::Value*>(),
-          dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>());
+          dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>(),
+          locPtr ? nullptr : sym);
       // Load the length prefix (index 0 of the struct)
       llvm::Value* lenPtr = b_.CreateStructGEP(llvmTy(el), elemAddr, 0, "vlen");
       llvm::Value* len = b_.CreateLoad(b_.getInt32Ty(), lenPtr, "vlen");
@@ -14494,7 +14540,8 @@ Val IRGen::loadArrayElement(Symbol* sym, const std::vector<HExprP>& idxs, Source
     llvm::Value* base = locPtr ? emitExpr(locPtr).reg : addressOf(sym);
     v.ptr = arrayElementAddr(sym->ty, base, idxs, loc,
                              dynUb_.count(sym) ? dynUb_[sym] : std::vector<llvm::Value*>(),
-                             dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>());
+                             dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>(),
+                             locPtr ? nullptr : sym);
     v.len = i64(el.len);
     return v;
   }
@@ -14521,7 +14568,8 @@ Val IRGen::loadArrayElement(Symbol* sym, const std::vector<HExprP>& idxs, Source
   llvm::Value* base = locPtr ? emitExpr(locPtr).reg : addressOf(sym);
   llvm::Value* addr = arrayElementAddr(
       sym->ty, base, idxs, loc, dynUb_.count(sym) ? dynUb_[sym] : std::vector<llvm::Value*>(),
-      dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>());
+      dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>(),
+      locPtr ? nullptr : sym);
   llvm::Value* r = b_.CreateLoad(llvmTy(el), addr, "ald");
   stampFixedBinRange(cast<llvm::LoadInst>(r), el, sym);
   if (el.isBit() && el.len == 1)
@@ -14543,7 +14591,8 @@ void IRGen::storeArrayElement(Symbol* sym, const std::vector<HExprP>& idxs, cons
       llvm::Value* base = locPtr ? emitExpr(locPtr).reg : addressOf(sym);
       llvm::Value* elemAddr = arrayElementAddr(
           sym->ty, base, idxs, loc, dynUb_.count(sym) ? dynUb_[sym] : std::vector<llvm::Value*>(),
-          dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>());
+          dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>(),
+          locPtr ? nullptr : sym);
       // Get the data pointer (index 1 of the struct)
       llvm::Value* dp = b_.CreateStructGEP(llvmTy(el), elemAddr, 1, "vdata");
       // Get the length prefix pointer (index 0 of the struct)
@@ -14558,7 +14607,8 @@ void IRGen::storeArrayElement(Symbol* sym, const std::vector<HExprP>& idxs, cons
     llvm::Value* base = locPtr ? emitExpr(locPtr).reg : addressOf(sym);
     llvm::Value* addr = arrayElementAddr(
         sym->ty, base, idxs, loc, dynUb_.count(sym) ? dynUb_[sym] : std::vector<llvm::Value*>(),
-        dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>());
+        dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>(),
+        locPtr ? nullptr : sym);
     storeCharTo(addr, el, src, loc);
     return;
   }
@@ -14579,7 +14629,8 @@ void IRGen::storeArrayElement(Symbol* sym, const std::vector<HExprP>& idxs, cons
   llvm::Value* base = locPtr ? emitExpr(locPtr).reg : addressOf(sym);
   llvm::Value* addr = arrayElementAddr(
       sym->ty, base, idxs, loc, dynUb_.count(sym) ? dynUb_[sym] : std::vector<llvm::Value*>(),
-      dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>());
+      dynLb_.count(sym) ? dynLb_[sym] : std::vector<llvm::Value*>(),
+      locPtr ? nullptr : sym);
   Val cv = convert(src, el, loc);
   storeScalarTo(addr, el, cv);
 }
@@ -15702,7 +15753,8 @@ Val IRGen::emitExpr(HExpr* e) {
       // An array of structures arr(i).x (rules 124,126): the subscripts index
       // the array to one structure element, then the member path GEPs into it.
       if (e->sym->ty.isArray()) {
-        llvm::Value* elem = arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, e->loc);
+        llvm::Value* elem =
+            arrayElementAddr(e->sym->ty, addressOf(e->sym), e->args, e->loc, {}, {}, e->sym);
         llvm::Value* addr = elementMemberAddr(e->sym, e->memberPath, elem);
         const Type& el = e->ty;
         if (el.isChar()) {
@@ -17000,7 +17052,8 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
         llvm::Value* elem =
             arrayElementAddr(a->sym->ty, base, a->args, a->loc,
                              dynUb_.count(a->sym) ? dynUb_[a->sym] : std::vector<llvm::Value*>(),
-                             dynLb_.count(a->sym) ? dynLb_[a->sym] : std::vector<llvm::Value*>());
+                             dynLb_.count(a->sym) ? dynLb_[a->sym] : std::vector<llvm::Value*>(),
+                             a->locPtr ? nullptr : a->sym);
         v.reg = elementMemberAddr(a->sym, a->memberPath, elem);
         result = v;
         return true;
@@ -17045,7 +17098,8 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
       llvm::Value* base = a->locPtr ? emitExpr(a->locPtr.get()).reg : addressOf(a->sym);
       v.reg = arrayElementAddr(a->sym->ty, base, a->args, a->loc,
                                dynUb_.count(a->sym) ? dynUb_[a->sym] : std::vector<llvm::Value*>(),
-                               dynLb_.count(a->sym) ? dynLb_[a->sym] : std::vector<llvm::Value*>());
+                               dynLb_.count(a->sym) ? dynLb_[a->sym] : std::vector<llvm::Value*>(),
+                               a->locPtr ? nullptr : a->sym);
       result = v;
       return true;
     }

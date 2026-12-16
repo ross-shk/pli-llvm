@@ -143,6 +143,8 @@ static void usage() {
          "  -O0 -O1 -O2 -O3  optimization level passed to the LLVM pipeline (default -O2)\n"
          "  --no-memory-effects  do not infer procedure memory effects (ADR-264);\n"
          "                   every call keeps LLVM's default effects\n"
+         "  --experimental-loop-fusion  enable LLVM loop fusion (default off;\n"
+         "                   incompatible with --flto)\n"
          "  --warn-unset     warn when an AUTOMATIC variable may be used before\n"
          "                   it is set (ADR-266; off by default)\n"
          "  --remark-library-calls  remark when a built-in hands a conversion to\n"
@@ -364,7 +366,7 @@ static bool compileOne(Preprocessor& preprocessor, const std::string& input, std
                        const std::string& platformBc = "", bool noMemoryEffects = false,
                        bool warnUnset = false, const std::string& effectsFile = "",
                        const std::string& emitEffectsFile = "", bool remarkLibraryCalls = false,
-                       bool noRangeFacts = false) {
+                       bool noRangeFacts = false, bool loopFusion = false) {
   (void)fileIndex;
   // Default triple comes from LLVM itself, in-process (no `clang -dumpmachine`
   // subprocess since the self-contained milestone).
@@ -535,7 +537,7 @@ static bool compileOne(Preprocessor& preprocessor, const std::string& input, std
       if (!ltoKind.empty()) {
         emitted = pli::emitLTOObject(*om->mod, *tm, objOS, ltoKind == "thin", optLevel, emErr);
       } else {
-        pli::optimizeModule(*om->mod, *tm, optLevel, std::nullopt);
+        pli::optimizeModule(*om->mod, *tm, optLevel, std::nullopt, loopFusion);
         emitted = pli::emitObject(*om->mod, *tm, objOS, emErr);
       }
       if (!emitted) {
@@ -560,7 +562,7 @@ static bool compileOne(Preprocessor& preprocessor, const std::string& input, std
       if (!ltoKind.empty()) {
         emitted = pli::emitLTOObject(*om->mod, *tm, os, ltoKind == "thin", optLevel, emErr);
       } else {
-        pli::optimizeModule(*om->mod, *tm, optLevel, std::nullopt);
+        pli::optimizeModule(*om->mod, *tm, optLevel, std::nullopt, loopFusion);
         emitted = pli::emitObject(*om->mod, *tm, os, emErr);
       }
       os.close();
@@ -608,6 +610,8 @@ int main(int argc, char** argv) {
   bool remarkLibraryCalls = false;
   // --no-range-facts: D1's oracle, the same program without !range (ADR-365).
   bool noRangeFacts = false;
+  // --experimental-loop-fusion: opt-in LLVM loop fusion (ADR-419).
+  bool loopFusion = false;
   // WS-A2 (ADR-267): the published-effects file, in both directions.
   std::string effectsFile, emitEffectsFile;
   std::string ltoKind;
@@ -763,6 +767,8 @@ int main(int argc, char** argv) {
       noSubChecksExplicit = true;
     } else if (a == "--no-memory-effects") {
       noMemoryEffects = true;
+    } else if (a == "--experimental-loop-fusion") {
+      loopFusion = true;
     } else if (a.rfind("--emit-effects=", 0) == 0) {
       emitEffectsFile = a.substr(15);
     } else if (a.rfind("--effects=", 0) == 0) {
@@ -956,6 +962,11 @@ int main(int argc, char** argv) {
     std::cerr << "pli: -o is ambiguous with a per-file mode and multiple inputs\n";
     return 2;
   }
+  // Loop fusion is not threaded into the LTO pre-link or lld backend pipelines.
+  if (loopFusion && !ltoKind.empty()) {
+    std::cerr << "pli: --experimental-loop-fusion cannot be combined with --flto\n";
+    return 2;
+  }
 
   // --release / --debug are overarching presets that select the underlying
   // optimization knobs: release = -O3 + minimal size (dead-strip + strip
@@ -1020,7 +1031,7 @@ int main(int argc, char** argv) {
                     perOpOverrides, ltoKind,
                     false /* marchNative: compileOne keeps its default (unchanged) */, platformBc,
                     noMemoryEffects, warnUnset, effectsFile, emitEffectsFile, remarkLibraryCalls,
-                    noRangeFacts))
+                    noRangeFacts, loopFusion))
       return 1;
     if (!compileOnly)
       objs.push_back(outObj);

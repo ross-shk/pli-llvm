@@ -13,7 +13,7 @@ int main(void) {
     int32_t i, k;
     int64_t s = 0;
 
-    for (k = 1; k <= 100; k++) {
+    for (k = 1; k <= 4000; k++) {
         for (i = 0; i < 100000; i++)
             a[i] = (int32_t)(i + 1);       /* PL/I indexes from 1 */
         for (i = 0; i < 100000; i++)

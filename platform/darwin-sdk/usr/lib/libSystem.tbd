@@ -28,7 +28,8 @@ compatibility-version: 1
 exports:
   - targets: [ arm64-macos, x86_64-macos ]
     symbols: [ ___error, ___sincos_stret, ___stack_chk_fail, ___stack_chk_guard,
-               ___stderrp, ___stdinp, ___stdoutp, ___udivti3, ___umodti3,
+               ___divti3, ___modti3, ___stderrp, ___stdinp, ___stdoutp,
+               ___udivti3, ___umodti3,
                __tlv_bootstrap, __exit, _abort, _access, _abs, _atoi, _atof, _atol,
                _bzero, _bsearch, _calloc, _clock_gettime, _close,                 _dup, _execl, _execve, _exit,
                 _fclose, _ferror, _fflush, _fgetc, _fileno, _fopen, _fork, _fputc, _fread,

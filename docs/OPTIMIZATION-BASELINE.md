@@ -1551,19 +1551,269 @@ language corpus holds at 0.62x (12/12).
 
 **Reading it.** Tokenization is ahead of C: the C twin is built for the PL/I
 target policy (`-mcpu=generic`, ADR-315) and gives up host-specific tuning.
-`llm_lookup` is at parity. The four rows above 1.0x are tracked in
-`DEFERRED-WORK D7`:
+`llm_lookup` is at parity. The four rows above 1.0x pointed at
+`DEFERRED-WORK D7`, a stale reference: the deferred-work registry now contains
+only A11. §18 records the measured follow-up:
 
-- `llm_sample` (1.31x) and `llm_expert_tier` (1.26x) scan `bit(1)` flags.
-  The array is one byte per element on both sides (`[N x i8]`, like C's
-  `unsigned char`), but each PL/I test is a load plus `trunc i8 -> i1`, an
-  extra mask per element in the top-k scan and the expert swap scan; this
-  is the shared cause the row was gated on.
+- `llm_sample` (1.31x) and `llm_expert_tier` (1.26x) were first blamed on
+  `bit(1)` flag masking. That hypothesis was closed as a negative result
+  (§18.7): the gaps came from the `-O2` backend level (§18.1) and constant
+  lower-bound address arithmetic (§18.2), not from the flag tests.
 - `llm_grammar` (1.20x) has no flag array; its gap sits in the DFA walk's
-  index arithmetic (1-based 2-D `trans` lookup).
+  index arithmetic (1-based 2-D `trans` lookup), addressed by the biased
+  base in §18.2, with a smaller residue left for profile-led work.
 - `llm_kvcache` (1.11x) is the paged block manager: free stack, block
-  tables, copy-on-write and preemption.
+  tables, copy-on-write and preemption. The biased base trims its block
+  table addressing; the remainder is profile-led.
 
 **What changed.** Six benchmarks, their C twins and their registration under
 `IR_BENCHMARKS`; no compiler or runtime change. These rows measure, they do
 not promote — the gate still holds at 0.80x.
+
+---
+
+## 18. Performance-research follow-up (ADRs 417-419)
+
+**The setup.** Fresh rebuilds, macOS arm64, LLVM 23.1.2, unpinned, all binaries
+recompiled by the harness or the stated script. Baseline is HEAD `ab06975`
+(`pli_head`), full corpus result file
+`benchmark_results_1797362166_dc28db74.json`; current is the final tree,
+result file named in §18.1. Outputs were compared on every measured build;
+exact parity (or the harness's designated float/NON_PARITY comparison) is
+required before a ratio is used. The full `ctest --test-dir build/cmake` suite
+passed after the source changes (`1/1`, 158 s); the added IR and driver
+tests pass under `tests/run_tests.py`.
+
+### 18.1 Backend `Aggressive` at `-O2` (ADR-417)
+
+The full corpus at `-O2` was run with 5 interleaved samples on arm64. The
+baseline result file is `benchmark_results_1797362166_dc28db74.json` (HEAD
+`ab06975`); the final result file is
+`benchmark_results_1797364045_00ccb6ab.json`. All 43 single-module `-O2` rows
+completed: 40 matched exactly, 2 float rows (`scalar_arith`,
+`math_functions`) matched within the harness's float tolerance, and
+`decimal_ops` was the expected NON_PARITY `~` descriptive row (PL/I fixed
+decimal vs C double). All 15 paired comparisons were valid and output-identical.
+The 26-row IR gate geomean improves from 0.789x to 0.716x; the 16-row
+language corpus moves from 0.828x to 0.844x, and all 43 rows together from
+0.808x to 0.767x.
+
+| Row | Baseline PL/I (ms) | Final PL/I (ms) | Baseline ratio | Final ratio |
+|---|---:|---:|---:|---:|
+| `llm_tokenize` | 184.38 | 184.36 | 0.76x | 0.71x |
+| `llm_sample` | 177.87 | 52.34 | 1.31x | 0.39x |
+| `llm_kvcache` | 234.39 | 231.90 | 1.08x | 1.03x |
+| `llm_grammar` | 226.15 | 197.52 | 1.22x | 1.08x |
+| `llm_expert_tier` | 283.20 | 135.73 | 1.26x | 0.62x |
+| `llm_lookup` | 161.44 | 135.80 | 1.07x | 0.94x |
+
+The select-sensitive rows were inspected as required: `array_sort` 55.42 →
+55.30 ms (0.82x → 0.81x), `select_chain` 42.21 → 42.34 ms (0.14x → 0.14x),
+`bit_ops` 78.09 → 79.23 ms (1.01x → 1.00x), and `condition_ops` (compiled with
+`--subscript-checks`) 68.95 → 70.12 ms (0.82x → 0.81x). The one clear
+regression is `on_dispatch`: 44.47 → 48.82 ms (1.02x → 1.13x), confirmed by a
+9-run interleaved head-vs-final comparison (44.33 → 48.85 ms, 1.10x). This is
+the old `-O3` behavior (baseline `-O3` was 49.84 ms) reaching `-O2` through the
+backend level mapping. Its roughly 4.4 ms loss is clearly smaller than the
+LLM wins (about 125 ms on `llm_sample` and 147 ms on `llm_expert_tier`), so the
+stop rule did not call for a fallback. Other apparent full-run outliers
+(`by_name`, `fixed_bin63`, `index_flip`, `string_search`) stayed within noise
+in 9-run interleaved checks (`by_name` is a 4 ms noise-floor row; the others
+were 0.995x-1.001x).
+
+Compile time was compared on the largest benchmark and test sources (median of
+5 fresh invocations, `-O2 -c`): `llm_kvcache` 950.6 → 971.5 ms,
+`llm_expert_tier` 973.4 → 953.0 ms, `llm_tokenize` 951.2 → 988.6 ms,
+`tests/smoke/full_smoke.pli` 1091.3 → 1121.5 ms, and
+`tests/corner_cases/expr_edge.pli` 972.1 → 965.9 ms; all differences are
+within the ±3% noise of the roughly 1 s compile. x86-64 was not measured:
+the Docker daemon was unavailable and the host has no embedded x86-64 Darwin
+runtime, so the AArch64-only mapping remains the documented fallback if an
+x86-64 regression appears.
+
+### 18.2 Biased base for constant lower bounds (ADR-418)
+
+On top of §5, the biased base is a driver-build change. The final `llm_sample`
+top-k load is `ldr w13, [x25, w10, sxtw #2]` with no trailing `add`, and the
+`llm_grammar` DFA step loads `ldrsw x24, [x11, x21, lsl #2]` for `pool(j)`
+then `ldr w23, [x23, x24, lsl #2]` for `trans(st, pool(j))`; the extra
+per-access lower-bound `add` and `ldur ..., #-256` are gone (the row-stride
+`add x23, x8, x23, lsl #8` remains, as in C). This matches C's scaled-register
+address sequence.
+
+Measured on top of §5 with a 7-run interleaved comparison of the §5-only
+binary and the final binary at `-O2` (all outputs matched):
+
+| Row | §5 only (ms) | With bias (ms) | ratio |
+|---|---:|---:|---:|
+| `llm_sample` | 50.55 | 50.68 | 1.002x |
+| `llm_grammar` | 218.50 | 195.91 | 0.897x |
+| `llm_kvcache` | 233.67 | 229.28 | 0.981x |
+| `llm_expert_tier` | 141.26 | 142.37 | 1.008x |
+
+The bias earns its place on `llm_grammar` and `llm_kvcache`; `llm_sample` and
+`llm_expert_tier` were already at their §5 levels. Vectorization remarks for
+the six gate benchmarks, generated on pre-optimization IR with external
+`opt -passes='default<O2>' -pass-remarks=loop-vectorize
+-pass-remarks-missed=loop-vectorize`, were byte-identical before and after the
+change:
+`array_matmul` 2 vectorized / 3 interleaved / 0 missed,
+`matrix_float` 2 / 1 / 1, `array_sort` 3 / 2 / 1, `bit_ops` 1 / 0 / 1,
+`string_ops` 1 / 0 / 1, and `alias_scope` 2 / 2 / 0. Their 7-run interleaved
+medians (all outputs matched) were `array_matmul` 91.69 → 92.30 ms,
+`matrix_float` 58.06 → 58.07 ms, `array_sort` 56.34 → 55.99 ms, `bit_ops`
+77.96 → 78.10 ms, `string_ops` 4.22 → 3.88 ms, and `alias_scope` 48.84 →
+49.20 ms — all within noise (the sub-50 ms rows are below the noise floor).
+The new tests are `tests/usecases/array_lower_bound_bias.pli` (one-based,
+zero-based, negative, 2-D, reads/writes, by-reference, handled clamp) and
+`tests/driver/array_bound_bias.sh` (unhandled trap). No GRAMMAR-COVERAGE row
+was added because this is pure codegen.
+
+### 18.3 Opt-in loop fusion (`--experimental-loop-fusion`, ADR-419)
+
+The fusion witness was lengthened from outer `do k = 1 to 100` to
+`do k = 1 to 4000` in `benchmarks/lang/loop_fusion.pli`,
+`loop_fusion_fused.pli`, and the C twin, moving its unfused time above the
+50 ms floor. The driver build with `--experimental-loop-fusion` fuses both
+producer loop pairs: the optimized IR for `PLI_loop_fusion` drops from three
+producer vector bodies to one (the dead stores to `a` and `b` disappear and
+only `c` is stored), while the reduction loop remains a separate vector body.
+Remarks on the pre-optimization IR with external
+`opt -passes='default<O2>' --enable-loopfusion` show the same two
+`Loops fused` pairs and `Loop trip counts are not the same` for the
+reduction. Default-off optimized IR is byte-identical to the pre-§7 compiler
+on the witness (`cmp` over `--keep-ll` output), and with `--flto` the driver
+refuses the flag (exit 2).
+
+`tests/driver/loop_fusion.sh` checks the LTO rejection, that `--keep-ll` output
+changes with the flag, default/fusion output equality at `-O2` and with
+`--size-checks --subscript-checks`, and that forced SIZE and SUBSCRIPTRANGE
+traps keep the same exit status with fusion on.
+
+Runtime and code size for every benchmark at `-O2`, fusion off vs on (5
+interleaved runs each; `__text` is the Mach-O machine-code section in bytes;
+all 44 outputs matched exactly):
+
+| Benchmark | Fusion off (ms) | Fusion on (ms) | on/off | `__text` off→on (B) |
+|---|---:|---:|---:|---:|
+| `scalar_arith` | 49.8 | 49.4 | 0.99x | 14404→14404 |
+| `array_matmul` | 95.2 | 96.1 | 1.01x | 10868→10724 |
+| `string_ops` | 3.9 | 3.7 | 0.97x | 10572→10572 |
+| `decimal_ops` | 63.9 | 64.1 | 1.00x | 11052→11052 |
+| `condition_ops` | 71.8 | 73.2 | 1.02x | 11624→11624 |
+| `proc_calls` | 29.3 | 23.5 | 0.80x | 10624→10536 |
+| `math_functions` | 143.1 | 142.8 | 1.00x | 13088→13088 |
+| `bit_ops` | 81.6 | 81.4 | 1.00x | 10452→10452 |
+| `array_sort` | 57.7 | 57.7 | 1.00x | 10652→10652 |
+| `linked_list` | 68.2 | 69.5 | 1.02x | 10536→10536 |
+| `collatz` | 55.0 | 54.8 | 1.00x | 10440→10440 |
+| `controlled_stack` | 15.3 | 15.4 | 1.01x | 12472→12472 |
+| `on_conditions` | 80.3 | 81.1 | 1.01x | 11500→11500 |
+| `matrix_float` | 60.3 | 62.8 | 1.04x | 10928→10884 |
+| `mandelbrot` | 58.8 | 58.4 | 0.99x | 10596→10596 |
+| `io_throughput` | 24.2 | 24.1 | 1.00x | 10492→10492 |
+| `division` | 54.7 | 54.9 | 1.01x | 10512→10512 |
+| `fixed_bin63` | 67.4 | 67.4 | 1.00x | 10544→10544 |
+| `bcd_decimal` | 138.6 | 140.7 | 1.02x | 10856→10856 |
+| `string_search` | 81.8 | 81.9 | 1.00x | 10812→10812 |
+| `file_io` | 79.5 | 79.5 | 1.00x | 15372→15372 |
+| `llm_tokenize` | 184.5 | 185.0 | 1.00x | 11384→11384 |
+| `llm_sample` | 53.9 | 52.5 | 0.97x | 11316→11300 |
+| `llm_kvcache` | 232.7 | 233.0 | 1.00x | 11712→11712 |
+| `llm_grammar` | 202.7 | 202.0 | 1.00x | 11328→11328 |
+| `llm_expert_tier` | 141.0 | 141.5 | 1.00x | 11504→11504 |
+| `llm_lookup` | 139.8 | 140.1 | 1.00x | 11452→11452 |
+| `checks_on` | 68.3 | 68.0 | 1.00x | 10724→10724 |
+| `fixed_narrow` | 33.1 | 32.7 | 0.99x | 10652→10652 |
+| `narrow_int` | 33.1 | 33.4 | 1.01x | 10652→10652 |
+| `on_dispatch` | 51.7 | 51.4 | 0.99x | 11664→11664 |
+| `decimal_scale` | 63.0 | 63.1 | 1.00x | 11496→11496 |
+| `bit_fields` | 64.7 | 64.8 | 1.00x | 10864→10864 |
+| `bit_merge` | 68.4 | 68.2 | 1.00x | 10656→10656 |
+| `concat_const` | 5.5 | 5.7 | 1.03x | 10532→10532 |
+| `io_list` | 75.6 | 75.8 | 1.00x | 10704→10704 |
+| `alias_scope` | 52.2 | 52.2 | 1.00x | 10640→10640 |
+| `pure_call` | 60.1 | 60.5 | 1.01x | 10636→10636 |
+| `picture_fold` | 19.6 | 19.3 | 0.99x | 10960→10960 |
+| `by_name` | 4.8 | 5.0 | 1.05x | 10376→10376 |
+| `select_chain` | 43.0 | 43.3 | 1.01x | 10804→10804 |
+| `index_flip` | 83.6 | 83.2 | 0.99x | 11048→11048 |
+| `loop_fusion` | 111.7 | 75.9 | 0.68x | 10736→10596 |
+| `pure_call_split` | 187.3 | 188.1 | 1.00x | 10604→10604 |
+
+The witness improves from 111.7 ms to 75.9 ms (0.68x); `proc_calls` also
+drops on this host, and every other row is within measurement noise. The
+geometric mean on/off is 0.989x, and the executable file itself differs by at
+most 16 bytes (segment alignment); the largest `__text` change is 144 bytes.
+This supports keeping fusion opt-in until a profiled corpus shows a general
+win; the witness remains a best case because fusion makes intermediate
+arrays dead.
+
+### 18.4 Checked-arithmetic branch weights
+
+`checkedArith` now attaches `{1, 99}` branch weights to its overflow branch,
+matching the existing cold weights in `onTrapDispatch`. This is a layout hint
+only; no `nsw`, narrowing, or `llvm.assume` was added. Measured on the pair
+benchmarks with checks forced on, pre-change binary vs final binary (7 runs
+each, `--only checks_on,fixed_narrow`):
+
+| Pair | Before (ms) | After (ms) |
+|---|---:|---:|
+| `checks_on`: check-free | 66.0 | 67.4 |
+| `checks_on`: `--size-checks` | 121.5 | 123.6 |
+| `checks_on`: `--size-checks --subscript-checks` | 121.1 | 124.7 |
+| `checks_on`: `--subscript-checks` | 65.9 | 67.7 |
+| `fixed_narrow`: check-free | 31.5 | 32.2 |
+| `fixed_narrow`: `--size-checks` | 55.5 | 57.1 |
+| `fixed_narrow`: range facts vs no range facts (both `--size-checks`) | 55.4 / 61.8 | 57.2 / 63.6 |
+
+The ratios are unchanged within noise (`checks_on` check-free -> size checks
+1.84x before, 1.82x after; `fixed_narrow` 1.76x before, 1.77x after; the
+range-fact ratio remains ~1.11-1.12x). The hint is kept as a neutral layout
+hint consistent with the existing trap blocks; it does not move the check
+cost on this host, and the range-fact gates still hold.
+`tests/ir/checked_arith_weights.pli` pins the emitted overflow branch's
+`branch_weights` metadata to `1, 99`.
+
+### 18.5 `-O0` signed 128-bit division link bug (`___divti3`)
+
+At `-O0`, PL/I `FIXED BINARY` division scaling emits `sdiv i128`, which
+becomes the `__divti3` compiler-rt libcall. The Darwin link sysroot stub
+(`platform/darwin-sdk/usr/lib/libSystem.tbd`) listed `___udivti3` and
+`___umodti3` but not `___divti3` or `___modti3`; the baseline full run
+recorded `-O0` link failures for `decimal_ops`, `bcd_decimal`,
+`decimal_scale`, `llm_kvcache`, and `llm_expert_tier` (all
+`undefined symbol: ___divti3`). Added `___divti3` and `___modti3` to the
+stub's export list (the host libSystem exports both). A minimal repro is
+`y = i / 16 + 1` with `i` and `y` `FIXED BIN(31)`. `tests/driver/divti3_o0.sh`
+compiles and runs it at `-O0`, `-O1`, and `-O2` (all print `3`). With the fix
+all five `-O0` rows compile, run, and match their C twins. The sixth baseline
+`-O0` failure, `math_functions`, is a different unresolved symbol
+(`___floattidf`, quad-float to double conversion) and is left as a separate
+bug; it is the only `-O0` compile failure in the final full run. The x86-64
+corpus was not measured (the Docker daemon is unavailable and this host has no
+embedded x86-64 Darwin runtime), so the cross-target gate remains open for a
+host that can run it.
+
+### 18.6 Residual profile-led work (§8)
+
+No speculative residual change was made. After §5 and §6 the remaining gaps
+are concentrated in `llm_grammar` (~1.08x) and `llm_kvcache` (~1.06x); the
+grammar walk is loop-carried with an early exit and needs a real profile
+before changing loop-exit lowering or IV/LSR shape, and the KV-cache row needs
+the same profile-led treatment described in the research report §8.
+
+### 18.7 Closed negative result: `BIT(1)` byte-compare lowering
+
+The proposed rewrite of `trunc i8 -> i1` to `icmp ne i8 0` for canonical
+`BIT(1)` arrays was closed without a code change: fresh assembly shows both
+spellings are one load plus one compare-and-branch.
+
+| Target | PL/I (`trunc`) | C (`icmp eq i8 0`) |
+|---|---|---|
+| arm64 | `ldrb w12, [x26, x11]` + `tbz w12, #0, ...` | `ldrb w13, [x28, x12]` + `cbz w13, ...` |
+| x86-64 | `testb $1, mem` + `je` | `cmpb $0, mem` + `je` |
+
+The rewrite would also carry semantic risk: a noncanonical byte `2` is false
+under `trunc i8 -> i1` and true under `icmp ne i8 0`. Keep the generic
+lowering and its single-evaluation path in `emitCondition`.

@@ -113,6 +113,10 @@ private:
   // Every storage-owning symbol this frame can address directly (global,
   // local alloca, parameter, or a static link) to its address value.
   std::unordered_map<Symbol*, llvm::Value*> symAddr_;
+  // Per-symbol biased base for constant lower bounds (ADR-418): the array
+  // alloca offset by -sum(lb_k * stride_k) * sizeof(element), emitted once at
+  // entry so a scaled index GEP needs no per-access lower-bound subtraction.
+  std::unordered_map<Symbol*, llvm::Value*> biasedBase_;
   // A10: one marker global per FILE variable. Its address is the file's
   // identity across separately compiled units; EXTERNAL files use a common
   // symbol so the linker merges the marker.
@@ -573,10 +577,13 @@ private:
   // address of the array storage; `idxs` holds one index per axis. For a
   // dynamic (runtime-extent) array, `dynUb` supplies the runtime upper bound of
   // the (single, 1-D) dynamic axis, `dynLb` the runtime lower bound, and `base`
-  // is a bare element pointer.
+  // is a bare element pointer. When `owner` is a local fixed array with a
+  // constant nonzero lower bound, `base` is its unbiased address and the
+  // cached biased base (ADR-418) replaces the per-access `idx - lb` subtract.
   llvm::Value* arrayElementAddr(const Type& arr, llvm::Value* base, const std::vector<HExprP>& idxs,
                                 SourceLoc, const std::vector<llvm::Value*>& dynUbs = {},
-                                const std::vector<llvm::Value*>& dynLbs = {});
+                                const std::vector<llvm::Value*>& dynLbs = {},
+                                Symbol* owner = nullptr);
   // Address of a qualified member S.A.B (rule 124): a GEP off the structure
   // base through the recorded LLVM field indices (relative to each nested
   // struct), loading the leaf member's scalar value.

@@ -88,7 +88,9 @@ std::unique_ptr<llvm::TargetMachine> createTargetMachine(const std::string& trip
     lvl = llvm::CodeGenOptLevel::None;
   else if (optLevel == "-O1")
     lvl = llvm::CodeGenOptLevel::Less;
-  else if (optLevel == "-O3" || optLevel == "-Os")
+  // -O2 also gets the Aggressive backend: select-optimize breaks loop-carried
+  // csel chains (measured: llm_sample 175 -> 51 ms on AArch64, ADR-417).
+  else if (optLevel == "-O2" || optLevel == "-O3" || optLevel == "-Os")
     lvl = llvm::CodeGenOptLevel::Aggressive;
   llvm::TargetOptions opts;
   opts.FunctionSections = true;

@@ -12,7 +12,7 @@
     declare s fixed bin(63);
 
     s = 0;
-    do k = 1 to 100;
+    do k = 1 to 4000;
        do i = 1 to 100000;
           a(i) = i;
           b(i) = a(i) * 2;

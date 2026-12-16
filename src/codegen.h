@@ -33,8 +33,11 @@ void applyRuntimeFnAttrs(llvm::Function& f);
 // uses target-specific TargetIRAnalysis (NEON/SSE/AVX) — without it the loop
 // vectorizer sees a default target with zero vector registers.
 // ADR-225: `pgo` carries in-process PGO (IRInstr/IRUse); nullopt means no PGO.
+// ADR-419: loop fusion is opt-in (LLVM's profitability check always says yes);
+// the default keeps the pre-existing pipeline unchanged.
 void optimizeModule(llvm::Module& M, llvm::TargetMachine& TM, const std::string& optLevel,
-                    const std::optional<llvm::PGOOptions>& pgo = std::nullopt);
+                    const std::optional<llvm::PGOOptions>& pgo = std::nullopt,
+                    bool enableLoopFusion = false);
 // Emit a fully-relocatable object for `M` in memory (integrated assembler).
 bool emitObject(llvm::Module& M, llvm::TargetMachine& TM, llvm::raw_pwrite_stream& out,
                 std::string& err);

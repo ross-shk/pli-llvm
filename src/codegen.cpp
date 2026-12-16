@@ -49,7 +49,7 @@ static llvm::OptimizationLevel toOptLevel(const std::string& s) {
 }
 
 void optimizeModule(llvm::Module& M, llvm::TargetMachine& TM, const std::string& optLevel,
-                    const std::optional<llvm::PGOOptions>& pgo) {
+                    const std::optional<llvm::PGOOptions>& pgo, bool enableLoopFusion) {
   llvm::LoopAnalysisManager LAM;
   llvm::FunctionAnalysisManager FAM;
   llvm::CGSCCAnalysisManager CGAM;
@@ -60,7 +60,10 @@ void optimizeModule(llvm::Module& M, llvm::TargetMachine& TM, const std::string&
   // silently skips every loop.
   // ADR-225: PGOOptions ride the PassBuilder constructor (IRInstr/IRUse);
   // nullopt is byte-identical to the old no-PGO pipeline.
-  llvm::PassBuilder PB(&TM, llvm::PipelineTuningOptions(), pgo);
+  // Loop fusion is opt-in: LLVM's profitability check always says yes.
+  llvm::PipelineTuningOptions tuning;
+  tuning.LoopFusion = enableLoopFusion;
+  llvm::PassBuilder PB(&TM, tuning, pgo);
   PB.registerModuleAnalyses(MAM);
   PB.registerCGSCCAnalyses(CGAM);
   PB.registerFunctionAnalyses(FAM);

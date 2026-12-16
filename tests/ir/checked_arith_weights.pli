@@ -1,0 +1,14 @@
+ /* SPDX-License-Identifier: Apache-2.0 */
+ /* Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM */
+ /* Checked arithmetic: the overflow edge of a SIZE-checked add is
+    statically cold (1:99 branch weights), so LLVM keeps the trap
+    out of the hot path's layout. */
+ checked_arith_weights: procedure options(main);
+    declare a fixed bin(31);
+    declare b fixed bin(31);
+    declare x fixed bin(31);
+    a = 7;
+    b = 9;
+    x = a + b;
+    put skip list(x);
+ end checked_arith_weights;
