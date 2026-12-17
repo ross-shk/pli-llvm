@@ -51,7 +51,7 @@ See the [Compiler Usage](guides/compiler-usage.md) guide for a detailed descript
 
 ## Benchmarks
 
-`benchmarks/run_benchmarks.py` compares PL/I against C across 33 micro-benchmarks (scalar, string, decimal, array, I/O); `benchmarks/run_tasking_bench.py` compares the tasking models against Go and C. Methodology and the validity rules are in [`benchmarks/README.md`](benchmarks/README.md).
+`benchmarks/run_benchmarks.py` compares PL/I against C across 43 micro-benchmarks (scalar, string, decimal, array, I/O); `benchmarks/run_tasking_bench.py` compares the tasking models against Go and C. Methodology and the validity rules are in [`benchmarks/README.md`](benchmarks/README.md).
 
 ```sh
 cmake --build build/cmake -j                   # rebuild before timing
@@ -62,69 +62,84 @@ python3 benchmarks/run_tasking_bench.py --models fiber,os
 
 ### PL/I vs C (micro-benchmarks, -O2, median)
 
-22 of 32 comparable benchmarks are at parity with or faster than the matched C baseline, and every row is within 1.06×. The IR corpus geomean is 0.75× (acceptance gate < 0.90×); the language corpus geomean is 0.57×.
+All 43 benchmarks produced valid measurements at every optimization level, and all 15 paired PL/I-vs-PL/I comparisons were valid on both hosts. Ratios below 1.0× mean PL/I is faster.
 
-Measured on macOS 26 arm64, five samples per side, unpinned. The C twin uses the same target policy as the PL/I output (generic CPU, no FP contraction); `--c-native` builds it for the host CPU instead. Rows whose PL/I median is under 50 ms are indicative.
+| Host | C runtime | IR geomean (26 rows) | Gate < 0.90× | Language geomean (16 rows) | Comparable rows at parity or faster |
+|---|---|---:|---|---:|---:|
+| Windows 11 x86-64 | host UCRT | **0.89×** | PASS | 0.91× | 18/42 |
+| Linux x86-64 (WSL2) | host glibc | **0.97×** | MISS | 0.97× | 24/42 |
+| Linux x86-64 (WSL2) | static musl | **0.80×** | PASS | 0.75× | 37/42 |
 
-On x86-64, with alternating PL/I/C samples, the IR geomean is **0.84× on Windows** (gate passes) and **0.96× on Linux** against the host-glibc C twin. `--c-musl` builds the C twin with the same static musl libc as the Linux PL/I output; that fair baseline is **0.89×** (gate passes). Per-row numbers and run IDs are in [`docs/OPTIMIZATION-BASELINE.md`](docs/OPTIMIZATION-BASELINE.md) §15.
+Fresh rebuild at source revision `0e9208e5`, LLVM 23.1.3, five interleaved samples per side, with the harness's affinity/priority pinning. The C twin uses the same generic-CPU and no-FP-contraction target policy as the PL/I output. Rows whose PL/I median is under 50 ms are indicative rather than precise. Full medians, pair results, and run IDs are in [`docs/OPTIMIZATION-BASELINE.md`](docs/OPTIMIZATION-BASELINE.md) §18.
 
 **IR corpus** (C parity — the acceptance gate):
 
-| Benchmark | Ratio | What it measures |
-|---|---:|---|
-| `string_search` | 0.07× | Searches for matches in a 76 KB text buffer |
-| `string_ops` | 0.22× | Joins text and extracts substrings |
-| `decimal_ops` † | 0.59× | Decimal-number arithmetic (fixed-point style) |
-| `controlled_stack` | 0.73× | Repeated push/fill/sum/pop on a stack-like array |
-| `bcd_decimal` | 0.78× | Decimal arithmetic using a BCD-style representation |
-| `array_sort` | 0.80× | Bubble-sorts 18,000 integers |
-| `condition_ops` | 0.81× | Array access with built-in error handling for bad indexes |
-| `fixed_bin63` | 0.82× | 63-bit integer math |
-| `io_throughput` | 0.84× | Prints 200,000 output lines |
-| `scalar_arith` | 0.85× | Integer and floating-point math on single values |
-| `file_io` | 0.95× | Writes then reads 500,000 records in order |
-| `on_conditions` | 0.96× | Repeatedly handles divide-by-zero during division |
-| `collatz` | 0.98× | Runs the Collatz sequence for 2 to 400,000 |
-| `mandelbrot` | 1.00× | Computes Mandelbrot iterations for a 1200×800 image |
-| `bit_ops` | 1.01× | AND/OR/NOT on 32-bit values |
-| `division` | 1.01× | Fixed-point division using a divisor derived from modulo |
-| `matrix_float` | 1.02× | Multiplies a 400×400 matrix (with trig/math seeding) |
-| `math_functions` | 1.02× | Runs math library functions inside nested loops |
-| `proc_calls` | 1.03× | Repeated function calls (including recursive and iterative) |
-| `linked_list` | 1.04× | Builds, walks, and frees a list with 3 million nodes |
-| `array_matmul` | 1.05× | Multiplies two 512×512 integer matrices |
+| Benchmark | Windows | Linux glibc | Linux musl |
+|---|---:|---:|---:|
+| `scalar_arith` | 1.03× | 0.98× | 0.92× |
+| `array_matmul` | 0.98× | 0.99× | 0.88× |
+| `string_ops` | 0.20× | 0.68× | 0.36× |
+| `decimal_ops` † | 1.58× | 1.52× | 1.53× |
+| `condition_ops` | 1.00× | 1.03× | 0.91× |
+| `proc_calls` | 1.08× | 0.87× | 0.48× |
+| `math_functions` | 1.02× | 1.18× | 0.85× |
+| `bit_ops` | 0.99× | 1.00× | 1.00× |
+| `array_sort` | 1.19× | 1.02× | 0.80× |
+| `linked_list` | 0.98× | 1.30× | 1.20× |
+| `collatz` | 0.98× | 0.88× | 0.84× |
+| `controlled_stack` | 0.45× | 1.07× | 0.77× |
+| `on_conditions` | 1.02× | 1.02× | 0.88× |
+| `matrix_float` | 1.02× | 0.91× | 0.57× |
+| `mandelbrot` | 1.10× | 1.02× | 1.09× |
+| `io_throughput` | 0.70× | 0.64× | 0.64× |
+| `division` | 1.00× | 0.96× | 0.98× |
+| `fixed_bin63` | 1.04× | 1.07× | 0.84× |
+| `bcd_decimal` | 0.99× | 0.93× | 0.85× |
+| `string_search` | 0.57× | 0.93× | 0.88× |
+| `file_io` | 0.99× | 0.96× | 0.49× |
+| `llm_tokenize` | 0.73× | 0.69× | 0.67× |
+| `llm_sample` | 1.01× | 1.49× | 0.80× |
+| `llm_kvcache` | 1.18× | 1.07× | 0.96× |
+| `llm_grammar` | 0.99× | 0.98× | 0.80× |
+| `llm_expert_tier` | 1.06× | 1.07× | 0.98× |
+| `llm_lookup` | 0.91× | 0.95× | 1.04× |
 
-**Language corpus** (PL/I semantics a C program cannot express; the C twin is a reference):
+**Language corpus** (PL/I semantics; the C twin is a reference):
 
-| Benchmark | Ratio | What it measures |
-|---|---:|---|
-| `select_chain` | 0.09× | Picks from many constant choices |
-| `picture_fold` | 0.19× | Converts a formatted constant value |
-| `decimal_scale` | 0.44× | Adjusts decimal scale and rounds correctly |
-| `by_name` | 0.47× | Copies a group of fields using name-based mapping |
-| `pure_call` | 0.65× | Lets the compiler reuse a helper call safely inside a loop |
-| `io_list` | 0.69× | Writes a list of mixed value types |
-| `fixed_narrow` | 0.74× | Does narrow FIXED BINARY arithmetic inside its declared range |
-| `concat_const` | 0.85× | Builds a final string using fixed offsets |
-| `checks_on` | 0.85× | Does array and overflow checks that can’t be skipped |
-| `bit_merge` | 0.98× | Combines two masked bit tests into one |
-| `alias_scope` | 0.98× | Copies arrays efficiently when it’s safe they don’t overlap |
-| `on_dispatch` | 1.02× | Handles divide-by-zero with a multi-step handler |
-| `bit_fields` | 1.05× | Tests multiple masked 32-bit fields |
+| Benchmark | Windows | Linux glibc | Linux musl |
+|---|---:|---:|---:|
+| `checks_on` | 1.01× | 1.13× | 0.99× |
+| `fixed_narrow` | 1.01× | 0.87× | 1.01× |
+| `narrow_int` | 1.01× | 1.03× | 0.86× |
+| `on_dispatch` | 1.03× | 1.00× | 0.88× |
+| `decimal_scale` | 0.94× | 0.91× | 0.83× |
+| `bit_fields` | 1.00× | 0.98× | 0.90× |
+| `bit_merge` | 1.02× | 0.96× | 0.88× |
+| `concat_const` | 1.05× | 1.11× | 0.62× |
+| `io_list` | 0.73× | 0.64× | 0.64× |
+| `alias_scope` | 1.03× | 1.45× | 0.66× |
+| `pure_call` | 0.81× | 1.11× | 0.72× |
+| `picture_fold` | 0.11× | 0.36× | 0.20× |
+| `by_name` | 1.05× | 0.61× | 0.71× |
+| `select_chain` | 0.26× | 0.25× | 0.22× |
+| `index_flip` | 12.12× | 9.96× | 5.12× |
+| `loop_fusion` | 1.06× | 1.06× | 0.73× |
 
-† `decimal_ops` is descriptive: its PL/I side is fixed decimal and its C side is `double`, so the row informs but does not gate. Every row matches its C twin exactly, except the float-sensitive rows (`scalar_arith`, `math_functions`, `matrix_float`), which are compared with a tolerance and also match.
-
-Full results and the methodology live in `benchmarks/`.
+† `decimal_ops` is descriptive and excluded from the gate: its PL/I side is fixed decimal and its C side is `double`. Float-sensitive rows (`scalar_arith`, `math_functions`, `matrix_float`) use the harness's tolerance; all other C comparisons require exact output.
 
 ### PL/I vs Go (tasking, fiber model)
 
-<table class="markdown-table">
-  <tr><th>Benchmark</th><th>PL/I / Go ratio</th><th>Result</th></tr>
-  <tr><td>task_loop (spawn–join lifecycle)</td><td>0.69×</td><td>PL/I beats Go</td></tr>
-  <tr><td>task_spawn (20 000 live tasks)</td><td>1.1×–1.5×</td><td>Near parity: peers wake during the spawn loop and recycle stacks (ADR-324/325)</td></tr>
-</table>
+Twenty thousand tasks, one warmup plus nine timed runs, median whole-process time. The gate applies to `task_loop` and requires PL/I / Go ≤ 0.90×.
 
-The fiber model recycles a stack per task, making it faster than Go on the spawn–join lifecycle. A fan-out now wakes idle peers while it is still spawning, so finished tasks hand their stacks back instead of every task keeping one: 20 000 tasks peak at ~10 MiB, and the remaining gap to Go is its smaller copied stack.
+| Workload | Windows PL/I / Go | Linux PL/I / Go |
+|---|---:|---:|
+| `task_loop` | 0.91× | 0.80× |
+| `task_spawn` | 4.38× | 1.35× |
+
+- Windows fiber gate: **MISS** (0.91×).
+- Linux fiber gate: **PASS** (0.80×).
+
+Absolute times, C-thread comparisons, and both OS-thread-model rows are in [`docs/OPTIMIZATION-BASELINE.md`](docs/OPTIMIZATION-BASELINE.md) §18 and [`benchmarks/tasking/README.md`](benchmarks/tasking/README.md).
 
 ## Build from source
 

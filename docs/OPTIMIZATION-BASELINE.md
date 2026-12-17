@@ -1567,3 +1567,109 @@ target policy (`-mcpu=generic`, ADR-315) and gives up host-specific tuning.
 **What changed.** Six benchmarks, their C twins and their registration under
 `IR_BENCHMARKS`; no compiler or runtime change. These rows measure, they do
 not promote — the gate still holds at 0.80x.
+
+---
+
+## 18. Current x86-64 refresh
+
+**The measurement.** Fresh rebuilds at source revision `0e9208e5`, LLVM 23.1.3, Windows 11 x86-64 and Ubuntu 24.04 WSL2 x86-64. Each micro-benchmark run covers all 43 rows at `-O0`, `-O1`, `-O2`, and `-O3`, with one warmup and five interleaved samples per side. All rows and all 15 paired comparisons are valid. The C twin retains the generic-CPU and no-FP-contraction policy; `--c-musl` gives Linux a C twin on the same static musl runtime as the PL/I output.
+
+The Linux compiler was linked with `-Wl,--no-relax`: LLD 23.1.3 otherwise mis-relaxed GOTPCRELX stack pushes in the downloaded X86 archives into calls to read-only scheduling tables. The original reproduction compiled and ran correctly after the relink; no compiler or runtime source was changed.
+
+| Host | C runtime | Run file | IR geomean (26 rows) | Gate < 0.90× | Language geomean (16 rows) |
+|---|---|---|---:|---|---:|
+| Windows | host UCRT | `benchmark_results_1797412469_39cee148.json` | **0.89×** | PASS | 0.91× |
+| Linux | host glibc | `benchmark_results_1797495615_f15678ef.json` | **0.97×** | MISS | 0.97× |
+| Linux | static musl | `benchmark_results_1797497064_a7b0ecd5.json` | **0.80×** | PASS | 0.75× |
+
+Pinning modes: Windows `windows-affinity`; Linux host `taskset`; Linux musl `taskset`. Ratios below 1.0× mean PL/I is faster. The 50 ms PL/I noise floor remains in force.
+
+### -O2 medians and PL/I / C ratios
+
+| Benchmark | Windows PL/I ms | Windows C ms | Windows ratio | Linux musl PL/I ms | Linux musl C ms | Linux musl ratio | Linux glibc ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `scalar_arith` | 40.2 | 39.0 | 1.03× | 48.0 | 52.0 | 0.92× | 0.98× |
+| `array_matmul` | 74.3 | 75.6 | 0.98× | 158.9 | 180.2 | 0.88× | 0.99× |
+| `string_ops` | 7.7 | 38.9 | 0.20× | 24.7 | 68.1 | 0.36× | 0.68× |
+| `decimal_ops` | 76.4 | 48.3 | 1.58× | 104.5 | 68.1 | 1.53× | 1.52× |
+| `condition_ops` | 63.2 | 63.1 | 1.00× | 65.5 | 71.6 | 0.91× | 1.03× |
+| `proc_calls` | 30.0 | 27.9 | 1.08× | 48.1 | 101.1 | 0.48× | 0.87× |
+| `math_functions` | 85.2 | 83.8 | 1.02× | 112.9 | 133.3 | 0.85× | 1.18× |
+| `bit_ops` | 53.8 | 54.3 | 0.99× | 87.3 | 87.6 | 1.00× | 1.00× |
+| `array_sort` | 64.3 | 53.9 | 1.19× | 57.5 | 72.2 | 0.80× | 1.02× |
+| `linked_list` | 155.2 | 158.1 | 0.98× | 166.1 | 138.5 | 1.20× | 1.30× |
+| `collatz` | 49.8 | 50.9 | 0.98× | 64.3 | 77.0 | 0.84× | 0.88× |
+| `controlled_stack` | 15.3 | 34.0 | 0.45× | 33.6 | 43.6 | 0.77× | 1.07× |
+| `on_conditions` | 152.6 | 149.6 | 1.02× | 159.2 | 181.9 | 0.88× | 1.02× |
+| `matrix_float` | 47.3 | 46.2 | 1.02× | 53.7 | 94.2 | 0.57× | 0.91× |
+| `mandelbrot` | 57.8 | 52.8 | 1.10× | 67.7 | 61.8 | 1.09× | 1.02× |
+| `io_throughput` | 55.3 | 78.4 | 0.70× | 32.4 | 50.9 | 0.64× | 0.64× |
+| `division` | 88.4 | 88.3 | 1.00× | 121.4 | 124.5 | 0.98× | 0.96× |
+| `fixed_bin63` | 71.5 | 68.9 | 1.04× | 98.6 | 117.5 | 0.84× | 1.07× |
+| `bcd_decimal` | 120.8 | 122.1 | 0.99× | 135.8 | 159.6 | 0.85× | 0.93× |
+| `string_search` | 98.0 | 172.4 | 0.57× | 118.4 | 135.0 | 0.88× | 0.93× |
+| `file_io` | 94.6 | 95.4 | 0.99× | 317.1 | 642.6 | 0.49× | 0.96× |
+| `llm_tokenize` | 170.0 | 232.8 | 0.73× | 180.2 | 268.4 | 0.67× | 0.69× |
+| `llm_sample` | 58.4 | 58.1 | 1.01× | 57.2 | 71.1 | 0.80× | 1.49× |
+| `llm_kvcache` | 205.4 | 174.3 | 1.18× | 188.0 | 195.5 | 0.96× | 1.07× |
+| `llm_grammar` | 204.6 | 207.2 | 0.99× | 210.3 | 263.7 | 0.80× | 0.98× |
+| `llm_expert_tier` | 233.4 | 219.6 | 1.06× | 158.0 | 161.4 | 0.98× | 1.07× |
+| `llm_lookup` | 169.7 | 185.7 | 0.91× | 190.4 | 183.6 | 1.04× | 0.95× |
+| `checks_on` | 79.2 | 78.6 | 1.01× | 83.6 | 84.3 | 0.99× | 1.13× |
+| `fixed_narrow` | 46.7 | 46.4 | 1.01× | 49.7 | 49.3 | 1.01× | 0.87× |
+| `narrow_int` | 36.3 | 35.9 | 1.01× | 43.7 | 50.6 | 0.86× | 1.03× |
+| `on_dispatch` | 87.1 | 84.7 | 1.03× | 100.4 | 114.0 | 0.88× | 1.00× |
+| `decimal_scale` | 120.1 | 127.9 | 0.94× | 155.4 | 187.1 | 0.83× | 0.91× |
+| `bit_fields` | 118.9 | 118.4 | 1.00× | 161.4 | 178.5 | 0.90× | 0.98× |
+| `bit_merge` | 128.3 | 125.2 | 1.02× | 155.0 | 177.1 | 0.88× | 0.96× |
+| `concat_const` | 6.8 | 6.4 | 1.05× | 29.9 | 48.0 | 0.62× | 1.11× |
+| `io_list` | 170.1 | 232.6 | 0.73× | 87.5 | 137.6 | 0.64× | 0.64× |
+| `alias_scope` | 57.8 | 56.4 | 1.03× | 72.6 | 109.7 | 0.66× | 1.45× |
+| `pure_call` | 74.6 | 92.6 | 0.81× | 89.3 | 123.4 | 0.72× | 1.11× |
+| `picture_fold` | 16.2 | 153.5 | 0.11× | 23.7 | 119.1 | 0.20× | 0.36× |
+| `by_name` | 6.4 | 6.1 | 1.05× | 12.9 | 18.3 | 0.71× | 0.61× |
+| `select_chain` | 50.7 | 196.4 | 0.26× | 59.6 | 270.2 | 0.22× | 0.25× |
+| `index_flip` | 95.3 | 7.9 | 12.12× | 118.8 | 23.2 | 5.12× | 9.96× |
+| `loop_fusion` | 13.5 | 12.7 | 1.06× | 26.2 | 36.0 | 0.73× | 1.06× |
+
+`decimal_ops` remains descriptive and is excluded from the 26-row IR gate. `index_flip` is the conspicuous language-corpus outlier; it remains in the language geomean and is not hidden or reclassified.
+
+### Paired PL/I-vs-PL/I comparisons (-O2)
+
+| Pair | Windows B/A | Linux glibc B/A | Linux musl B/A |
+|---|---:|---:|---:|
+| `checks_on:check-free->checks-on` | 1.25× | 1.11× | 1.67× |
+| `checks_on:check-free->subscript-checks` | 0.97× | 1.10× | 0.98× |
+| `checks_on:check-free->size-checks` | 1.41× | 1.35× | 1.27× |
+| `fixed_narrow:check-free->size-checks` | 1.18× | 1.19× | 1.04× |
+| `fixed_narrow:range-facts->no-range-facts` | 1.19× | 1.03× | 0.83× |
+| `narrow_int:check-free->size-checks` | 1.15× | 0.86× | 1.00× |
+| `pure_call:no-effects->effects` | 1.00× | 1.08× | 1.06× |
+| `pure_call_split:no-effects->effects` | 0.96× | 1.02× | 1.05× |
+| `pure_call_split:no-promise->published` | 0.67× | 0.90× | 0.57× |
+| `pure_call_split:split->same-unit` | 0.69× | 0.68× | 0.87× |
+| `picture_fold:folded->runtime` | 3.69× | 2.93× | 2.29× |
+| `bit_merge:merged->separate` | 1.00× | 1.05× | 1.13× |
+| `concat_const:constant-offset->buffer` | 7.48× | 11.00× | 10.77× |
+| `string_search:inline->library` | 15.33× | 12.98× | 14.32× |
+| `loop_fusion:unfused->fused` | 1.10× | 1.51× | 0.58× |
+
+### Tasking
+
+Both models and both workloads, 20 000 tasks, one warmup plus nine timed runs, sequential benchmark commands. Go 1.26.0 on Windows and Go 1.23.1 on Linux; C uses Clang 23.1.3 on both. Go and C are measured once per workload and shared by the model rows. Every process exited successfully and printed `done`.
+
+Run files: `tasking_1797498980_ab278fff.json` (Windows) and `tasking_1797499443_ebac0eff.json` (Linux).
+
+| Host | Model | Workload | PL/I ms | Go ms | PL/I / Go | C ms | PL/I / C |
+|---|---|---|---:|---:|---:|---:|---:|
+| Windows | fiber | `task_loop` | 12.629 | 13.838 | 0.913× | 821.209 | 0.015× |
+| Windows | fiber | `task_spawn` | 346.881 | 79.285 | 4.375× | 982.781 | 0.353× |
+| Windows | os | `task_loop` | 989.739 | 13.838 | 71.525× | 821.209 | 1.205× |
+| Windows | os | `task_spawn` | 916.647 | 79.285 | 11.561× | 982.781 | 0.933× |
+| Linux | fiber | `task_loop` | 31.034 | 38.884 | 0.798× | 223.722 | 0.139× |
+| Linux | fiber | `task_spawn` | 153.833 | 114.239 | 1.347× | 524.900 | 0.293× |
+| Linux | os | `task_loop` | 367.245 | 38.884 | 9.445× | 223.722 | 1.642× |
+| Linux | os | `task_spawn` | 466.118 | 114.239 | 4.080× | 524.900 | 0.888× |
+
+- Windows fiber `task_loop` gate: **MISS** (0.913×; requirement ≤ 0.900×).
+- Linux fiber `task_loop` gate: **PASS** (0.798×; requirement ≤ 0.900×).

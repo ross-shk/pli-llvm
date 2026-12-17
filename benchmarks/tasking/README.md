@@ -139,6 +139,26 @@ reused):
 | macOS arm64 | 42.0 ns | ~210 ns | 0.13× |
 | Windows x64 (ADR-234) | 28.0 ns | ~210 ns | 0.13× |
 
+## Current x86-64 refresh (2026-12-17)
+
+Fresh rebuilds at source revision `0e9208e5`, LLVM 23.1.3, 20 000 tasks, one warmup plus nine timed runs. Commands ran sequentially on Windows 11 x86-64 and Ubuntu 24.04 WSL2 x86-64, using Go 1.26.0 and Go 1.23.1 respectively. All PL/I, Go, and C runs were valid. Run IDs: `1797498980_ab278fff` (Windows), `1797499443_ebac0eff` (Linux).
+
+| Host | Model | Workload | PL/I ms | Go ms | PL/I / Go | C ms | PL/I / C |
+|---|---|---|---:|---:|---:|---:|---:|
+| Windows | fiber | `task_loop` | 12.629 | 13.838 | 0.913× | 821.209 | 0.015× |
+| Windows | fiber | `task_spawn` | 346.881 | 79.285 | 4.375× | 982.781 | 0.353× |
+| Windows | os | `task_loop` | 989.739 | 13.838 | 71.525× | 821.209 | 1.205× |
+| Windows | os | `task_spawn` | 916.647 | 79.285 | 11.561× | 982.781 | 0.933× |
+| Linux | fiber | `task_loop` | 31.034 | 38.884 | 0.798× | 223.722 | 0.139× |
+| Linux | fiber | `task_spawn` | 153.833 | 114.239 | 1.347× | 524.900 | 0.293× |
+| Linux | os | `task_loop` | 367.245 | 38.884 | 9.445× | 223.722 | 1.642× |
+| Linux | os | `task_spawn` | 466.118 | 114.239 | 4.080× | 524.900 | 0.888× |
+
+- Windows fiber gate: **MISS** (0.913× on `task_loop`; requirement ≤ 0.900×).
+- Linux fiber gate: **PASS** (0.798× on `task_loop`; requirement ≤ 0.900×).
+
+These are current measurements, not replacements for the historical ADR tables above. Whole-process startup remains included, so short lifecycle runs retain the noise caveat described below.
+
 ## Notes
 
 * **task_spawn is now close to Go.** The fiber stacks come from an arena of
