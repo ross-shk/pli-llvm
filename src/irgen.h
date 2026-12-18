@@ -260,6 +260,8 @@ private:
 
   // --- statements & expressions --------------------------------------
   void emitStmt(HStmt* s);
+  void beginStmt(HStmt* s);
+  void finishStmt();
   // WS-K8 (ADR-257): the slot holding a CONTROLLED variable's current
   // generation, created on first use.
   llvm::Value* ctlAnchorSlot(Symbol* sym);

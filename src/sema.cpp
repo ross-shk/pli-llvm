@@ -3218,23 +3218,24 @@ void Sema::collectFormats(const std::vector<StmtP>& body) {
     collectFormatsFromStmt(sp.get());
 }
 
+// SELECT desugars to a nested IF/ELSE chain (ADR-104); walk that tail
+// iteratively so FORMAT collection does not consume the compiler stack.
 void Sema::collectFormatsFromStmt(Stmt* s) {
-  if (!s)
-    return;
-  if (s->kind == Stmt::Format) {
-    for (const std::string& l : s->labels) {
-      if (formatMap_.count(l))
-        d_.error(s->loc, "duplicate FORMAT label '" + l + "'", "(44)");
-      else
-        formatMap_[l] = s;
+  while (s) {
+    if (s->kind == Stmt::Format) {
+      for (const std::string& l : s->labels) {
+        if (formatMap_.count(l))
+          d_.error(s->loc, "duplicate FORMAT label '" + l + "'", "(44)");
+        else
+          formatMap_[l] = s;
+      }
     }
+    if (s->thenS)
+      collectFormatsFromStmt(s->thenS.get());
+    for (auto& b : s->body)
+      collectFormatsFromStmt(b.get());
+    s = s->elseS.get();
   }
-  if (s->thenS)
-    collectFormatsFromStmt(s->thenS.get());
-  if (s->elseS)
-    collectFormatsFromStmt(s->elseS.get());
-  for (auto& b : s->body)
-    collectFormatsFromStmt(b.get());
 }
 
 // True when a declaration subtree carries a per-member INITIAL (rule (26)):
@@ -4412,9 +4413,16 @@ bool Sema::expandAggregateItems(Stmt* s, Scope* sc, Proc* p, bool isGet) {
   return true;
 }
 
+// SELECT desugars to a nested IF/ELSE chain (ADR-104). Walk the ELSE tail
+// iteratively so long generated chains do not consume the compiler stack.
 void Sema::checkStmt(Stmt* s, Scope* sc, Proc* p) {
+  while (s)
+    s = checkStmtOne(s, sc, p);
+}
+
+Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
   if (!s)
-    return;
+    return nullptr;
   // Rule (65): a statement prefix naming an element of a label array binds the
   // array here; codegen initializes the element with this statement's address.
   for (LabelElem& e : s->labelElems) {
@@ -4810,8 +4818,7 @@ void Sema::checkStmt(Stmt* s, Scope* sc, Proc* p) {
     if (s->cond && !s->cond->ty.isBit() && !s->cond->ty.isNumeric())
       d_.error(s->cond->loc, "IF condition must yield a bit value", "(75)");
     checkStmt(s->thenS.get(), sc, p);
-    checkStmt(s->elseS.get(), sc, p);
-    break;
+    return s->elseS.get();
   }
   case Stmt::Group: {
     // A segment boundary (rule (56)) may sit inside a group body.
@@ -5945,6 +5952,7 @@ void Sema::checkStmt(Stmt* s, Scope* sc, Proc* p) {
     }
     break;
   }
+  return nullptr;
 }
 
 // The STRING ( reference ) stream option (rule 105): the target must be a
