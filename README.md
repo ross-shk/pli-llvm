@@ -51,7 +51,7 @@ See the [Compiler Usage](guides/compiler-usage.md) guide for a detailed descript
 
 ## Benchmarks
 
-`benchmarks/run_benchmarks.py` compares PL/I against C across 43 micro-benchmarks (scalar, string, decimal, array, I/O); `benchmarks/run_tasking_bench.py` compares the tasking models against Go and C. Methodology and the validity rules are in [`benchmarks/README.md`](benchmarks/README.md).
+`benchmarks/run_benchmarks.py` compares PL/I against C across 43 micro-benchmarks (scalar, string, decimal, array, I/O); `benchmarks/run_tasking_bench.py` compares the tasking models against Go and C (see the methodology and the validity rules in [`benchmarks/README.md`](benchmarks/README.md)).
 
 ```sh
 cmake --build build/cmake -j                   # rebuild before timing
