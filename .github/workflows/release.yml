@@ -465,9 +465,15 @@ jobs:
           ls -la release-artifacts
 
       - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          name: ${{ inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          files: release-artifacts/*
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          # Only create when missing; never PATCH target_commitish on an existing release,
+          # which 403s under GITHUB_TOKEN when workflow files differ from the default branch.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
+          # Overwrite matching archives in place without touching release metadata or notes.
+          gh release upload "$TAG" release-artifacts/* --clobber

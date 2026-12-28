@@ -140,6 +140,13 @@ grep -Fq -- '--target x86_64-pc-windows-gnu' "$WORKFLOW" \
 grep -Fq -- '--target aarch64-pc-windows-gnu' "$WORKFLOW" \
   || fail "release smoke test does not build for ARM64 Windows from Unix"
 
+# Publishing must replace assets without PATCHing target_commitish under GITHUB_TOKEN.
+grep -Fq -- 'gh release upload "$TAG" release-artifacts/* --clobber' "$WORKFLOW" \
+  || fail "publish job does not upload release assets with gh release upload --clobber"
+if grep -Fq -- 'softprops/action-gh-release' "$WORKFLOW"; then
+  fail "publish job still uses action-gh-release which resends target_commitish on update"
+fi
+
 if [ "$ok" -eq 1 ]; then
   echo "PASS release_cross"
   exit 0
