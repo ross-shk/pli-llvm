@@ -115,6 +115,25 @@ jobs:
             echo "$HOME/pli-deps/bin" >> "$GITHUB_PATH"
           fi
 
+      - name: Fetch pinned MinGW headers (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # Linux packages provide musl headers only; MinGW headers are needed
+          # to compile the Windows platform bitcode for every Linux artifact.
+          LLVM_MINGW_VER=$(awk -F= '/^LLVM_MINGW_VER=/{print $2}' scripts/llvm_static.pins)
+          LLVM_MINGW_SHA256=$(awk -F= '/^LLVM_MINGW_SHA256=/{print $2}' scripts/llvm_static.pins)
+          LLVM_MINGW_TOP="llvm-mingw-${LLVM_MINGW_VER}-ucrt-ubuntu-22.04-x86_64"
+          LLVM_MINGW_ARCHIVE="${LLVM_MINGW_TOP}.tar.xz"
+          curl -fLsS --retry 3 -o "$LLVM_MINGW_ARCHIVE" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VER}/${LLVM_MINGW_ARCHIVE}"
+          printf '%s  %s\n' "$LLVM_MINGW_SHA256" "$LLVM_MINGW_ARCHIVE" | sha256sum -c -
+          mkdir -p "$HOME/pli-llvm-mingw"
+          tar -xJf "$LLVM_MINGW_ARCHIVE" -C "$HOME/pli-llvm-mingw" --strip-components=1 \
+            "${LLVM_MINGW_TOP}/generic-w64-mingw32/include"
+          LLVM_MINGW_INCLUDE="$HOME/pli-llvm-mingw/generic-w64-mingw32/include"
+          test -f "$LLVM_MINGW_INCLUDE/stdio.h"
+          echo "PLI_WINDOWS_MINGW_INCLUDE_DIR=$LLVM_MINGW_INCLUDE" >> "$GITHUB_ENV"
+
       - name: Prepare RISC-V host tools and musl sysroot
         if: matrix.platdir == 'linux-riscv64'
         run: |
@@ -264,9 +283,13 @@ jobs:
               -DCMAKE_C_COMPILER_EXTERNAL_TOOLCHAIN="$RISCV_TOOLCHAIN" \
               -DCMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN="$RISCV_TOOLCHAIN" \
               -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -static" \
-              -DCMAKE_BUILD_TYPE=Release -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
-          else
+              -DCMAKE_BUILD_TYPE=Release -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON \
+              -DPLI_REQUIRE_WINDOWS_RUNTIME=ON \
+              -DPLI_WINDOWS_MINGW_INCLUDE_DIR="$PLI_WINDOWS_MINGW_INCLUDE_DIR"
+          elif [ "${{ runner.os }}" = "macOS" ]; then
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
+          else
+            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON -DPLI_REQUIRE_WINDOWS_RUNTIME=ON -DPLI_WINDOWS_MINGW_INCLUDE_DIR="$PLI_WINDOWS_MINGW_INCLUDE_DIR"
           fi
 
       - name: Build
@@ -376,6 +399,11 @@ jobs:
             RUNNER=qemu-riscv64-static
           fi
           $RUNNER ./${{ matrix.platdir }}/pli /tmp/smoke.pli -o /tmp/smoke && $RUNNER /tmp/smoke
+          if [[ "${{ matrix.platdir }}" == linux-* ]]; then
+            # Prove packaged Linux releases can cross-compile both COFF targets.
+            $RUNNER ./${{ matrix.platdir }}/pli --target x86_64-pc-windows-gnu /tmp/smoke.pli -o /tmp/smoke-win64.exe
+            $RUNNER ./${{ matrix.platdir }}/pli --target aarch64-pc-windows-gnu /tmp/smoke.pli -o /tmp/smoke-winarm64.exe
+          fi
           # Self-containment proof (ADR-227): a bogus sysroot must not break
           # the link — the embedded sysroot wins over the host recipe.
           PLI_SYSROOT=/nonexistent-pli-test $RUNNER ./${{ matrix.platdir }}/pli /tmp/smoke.pli -o /tmp/smoke2 && $RUNNER /tmp/smoke2

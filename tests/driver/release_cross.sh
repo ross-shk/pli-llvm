@@ -118,6 +118,28 @@ if grep -Fq -- '$(uname -m)' "$WORKFLOW"; then
   fail "release setup still derives the target architecture from uname"
 fi
 
+# Every Linux release artifact must embed both Windows platform runtimes.
+grep -Fq -- 'LLVM_MINGW_VER=20261006' "$PINS" \
+  || fail "llvm-mingw header version is not pinned"
+grep -Fq -- 'LLVM_MINGW_SHA256=5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4' "$PINS" \
+  || fail "llvm-mingw header checksum is not pinned"
+grep -Fq -- 'generic-w64-mingw32/include' "$WORKFLOW" \
+  || fail "release setup does not fetch Windows runtime headers"
+grep -Fq -- 'test -f "$LLVM_MINGW_INCLUDE/stdio.h"' "$WORKFLOW" \
+  || fail "release setup does not validate Windows runtime headers"
+[ "$(grep -Fc -- '-DPLI_REQUIRE_WINDOWS_RUNTIME=ON' "$WORKFLOW")" -eq 2 ] \
+  || fail "both Linux release configurations do not require Windows runtimes"
+grep -Fq -- 'elif [ "${{ runner.os }}" = "macOS" ]; then' "$WORKFLOW" \
+  || fail "macOS shares a strict Windows runtime configuration"
+grep -Fq -- 'PLI_WINDOWS_MINGW_INCLUDE_DIR' "$CMAKELISTS" \
+  || fail "CMake has no explicit MinGW runtime header directory"
+grep -Fq -- 'PLI_REQUIRE_WINDOWS_RUNTIME' "$CMAKELISTS" \
+  || fail "CMake cannot require embedded Windows runtimes"
+grep -Fq -- '--target x86_64-pc-windows-gnu' "$WORKFLOW" \
+  || fail "release smoke test does not build for x86_64 Windows from Unix"
+grep -Fq -- '--target aarch64-pc-windows-gnu' "$WORKFLOW" \
+  || fail "release smoke test does not build for ARM64 Windows from Unix"
+
 if [ "$ok" -eq 1 ]; then
   echo "PASS release_cross"
   exit 0
