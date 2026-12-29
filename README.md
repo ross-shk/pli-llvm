@@ -221,17 +221,7 @@ cmake -G Ninja -S . -B build/cmake \
   -DPLI_WINDOWS_MINGW_INCLUDE_DIR="$HOME/pli-mingw/generic-w64-mingw32/include"
 ```
 
-Embedded platform blobs cover Linux (`x86_64`, `aarch64`, `riscv64`), Windows (`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnu` — selected by arch+OS, any Windows triple version), and macOS arm64 (`arm64-apple-macosx15.0`). Object emission needs the matching backend in the LLVM build: the `llvm-deps-23.1.3` pinned macOS LLVM tarball was built before RISC-V was added (`X86;AArch64` only); the pinned Linux prefix includes RISC-V too. To cross-compile to RISC-V from macOS today, build `pli` against Homebrew LLVM (all targets included) instead — note that re-running `./build.sh` switches `build/cmake` back to the pinned prefix:
-
-```sh
-cmake -G Ninja -S . -B build/cmake \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER="$(brew --prefix llvm)/bin/clang" \
-  -DCMAKE_CXX_COMPILER="$(brew --prefix llvm)/bin/clang++" \
-  -DCMAKE_PREFIX_PATH="$(brew --prefix llvm)" \
-  -DPLI_WINDOWS_MINGW_INCLUDE_DIR="$HOME/pli-mingw/generic-w64-mingw32/include"
-cmake --build build/cmake -j
-``` The Darwin platform blob (`pli_rtplat.bc`) is vendored under `platform/darwin-runtime/arm64/` (ADR-396); Linux falls back to vendored blobs when target headers are missing; Windows blobs compile from MinGW headers (`PLI_WINDOWS_MINGW_INCLUDE_DIR`, or `~/pli-mingw` auto-detected by CMake). The portable blob is universal and embedded once.
+Embedded platform blobs cover Linux (`x86_64`, `aarch64`, `riscv64`), Windows (`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnu` — selected by arch+OS, any Windows triple version), and macOS arm64 (`arm64-apple-macosx15.0`). Object emission needs the matching backend in the LLVM build: the pinned LLVM prefixes include the backends for Linux (`X86`, `AArch64`, `RISCV`), Windows (`X86`, `AArch64`) and macOS cross targets, so `./build.sh` builds a `pli` that links all embedded cross targets above. The Darwin platform blob (`pli_rtplat.bc`) is vendored under `platform/darwin-runtime/arm64/` (ADR-396); Linux falls back to vendored blobs when target headers are missing; Windows blobs compile from MinGW headers (`PLI_WINDOWS_MINGW_INCLUDE_DIR`, or `~/pli-mingw` auto-detected by CMake). The portable blob is universal and embedded once.
 
 ## Layout
 
