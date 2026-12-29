@@ -54,3 +54,5 @@ design-docs.zip
 tmp/
 os-images/
 out/
+# In-house cross-compiler and full-system QEMU testing workspace.
+cross/

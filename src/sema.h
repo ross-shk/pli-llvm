@@ -228,6 +228,8 @@ private:
   void collectLabels(Stmt* s,
                      std::vector<const Stmt*>& chain); // gather GO TO targets defined in this proc
   void checkStmt(Stmt* s, Scope* sc, Proc* p);
+  // Check one statement and return its ELSE successor, if any.
+  Stmt* checkStmtOne(Stmt* s, Scope* sc, Proc* p);
   // The WS-K8 qualification (ADR-257): for each CONTROLLED symbol, the
   // procedures that change its generation, and whether every allocation used
   // the declared extent.

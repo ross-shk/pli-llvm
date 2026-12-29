@@ -5164,8 +5164,10 @@ void IRGen::allocaLocals(HProc* p) {
       }
     }
     // An automatic POINTER/OFFSET locator with no explicit INITIAL starts null,
-    // like a STATIC locator (rule (8)): an uninitialized locator is null, so
-    // `if p = null() then allocate x set(p);` works for automatic locators too.
+    // like a STATIC locator (rule (8), whose global storage is zero-initialised).
+    // Otherwise the automatic locator holds garbage, so
+    // `if p = null() then allocate x set(p);` skips the ALLOCATE and later
+    // dereferences a wild pointer (issue #3).
     if ((s->ty.isPointer() || s->ty.isOffset()) && !s->ty.isArray() && !s->initExpr)
       b_.CreateStore(llvm::ConstantPointerNull::get(b_.getPtrTy()), a);
   }
@@ -7626,9 +7628,9 @@ void IRGen::emitSignal(HStmt* s) {
 // ---------------------------------------------------------------------------
 // statements
 // ---------------------------------------------------------------------------
-void IRGen::emitStmt(HStmt* s) {
-  if (!s)
-    return;
+// Split entry/exit so emitIf can flatten ELSE IF chains while preserving label
+// handling and balanced condition-prefix scopes.
+void IRGen::beginStmt(HStmt* s) {
   // The current source location, for a remark raised inside a built-in
   // lowering (ADR-254).
   curLoc_ = s->loc;
@@ -7657,6 +7659,16 @@ void IRGen::emitStmt(HStmt* s) {
   if (s->strRange != 0)
     top.strRange = s->strRange;
   checkStack_.push_back(top);
+}
+
+void IRGen::finishStmt() {
+  checkStack_.pop_back();
+}
+
+void IRGen::emitStmt(HStmt* s) {
+  if (!s)
+    return;
+  beginStmt(s);
   switch (s->kind) {
   case HStmt::Null:
   case HStmt::Declare:
@@ -8185,7 +8197,7 @@ void IRGen::emitStmt(HStmt* s) {
     }
     break;
   }
-  checkStack_.pop_back();
+  finishStmt();
 }
 
 // Self-append peephole (rule (119), P4): X = X || L1 || ... || Ln where X is
@@ -10334,24 +10346,44 @@ llvm::Value* IRGen::emitCondition(HExpr* e) {
 }
 
 void IRGen::emitIf(HStmt* s) {
-  llvm::Value* cond = emitCondition(s->cond.get());
-  std::string id = std::to_string(n_++);
-  llvm::BasicBlock* thenL = llvm::BasicBlock::Create(ctx_, "if.then." + id, curFn_);
-  llvm::BasicBlock* endL = llvm::BasicBlock::Create(ctx_, "if.end." + id, curFn_);
-  llvm::BasicBlock* elseL =
-      s->elseS ? llvm::BasicBlock::Create(ctx_, "if.else." + id, curFn_) : nullptr;
-  b_.CreateCondBr(cond, thenL, s->elseS ? elseL : endL);
+  // Emit ELSE IF chains iteratively so long SELECT chains do not exhaust the stack.
+  std::vector<llvm::BasicBlock*> parentEnds;
+  while (true) {
+    llvm::Value* cond = emitCondition(s->cond.get());
+    std::string id = std::to_string(n_++);
+    llvm::BasicBlock* thenL = llvm::BasicBlock::Create(ctx_, "if.then." + id, curFn_);
+    llvm::BasicBlock* endL = llvm::BasicBlock::Create(ctx_, "if.end." + id, curFn_);
+    llvm::BasicBlock* elseL =
+        s->elseS ? llvm::BasicBlock::Create(ctx_, "if.else." + id, curFn_) : nullptr;
+    b_.CreateCondBr(cond, thenL, s->elseS ? elseL : endL);
 
-  startBlock(thenL);
-  emitStmt(s->thenS.get());
-  branch(endL);
-
-  if (s->elseS) {
-    startBlock(elseL);
-    emitStmt(s->elseS.get());
+    startBlock(thenL);
+    emitStmt(s->thenS.get());
     branch(endL);
+
+    if (!s->elseS) {
+      startBlock(endL);
+      break;
+    }
+    startBlock(elseL);
+    HStmt* elseS = s->elseS.get();
+    if (elseS->kind != HStmt::If) {
+      emitStmt(elseS);
+      branch(endL);
+      startBlock(endL);
+      break;
+    }
+    parentEnds.push_back(endL);
+    beginStmt(elseS);
+    s = elseS;
   }
-  startBlock(endL);
+
+  // Close each enclosing IF in reverse order, matching recursive emission.
+  for (auto it = parentEnds.rbegin(); it != parentEnds.rend(); ++it) {
+    finishStmt();
+    branch(*it);
+    startBlock(*it);
+  }
 }
 
 // Collect CONTROLLED uses and calls under one expression: VarRef/Subscript on

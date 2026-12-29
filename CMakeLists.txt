@@ -530,14 +530,23 @@ set(PLI_HAVE_LINUX_AARCH64_RUNTIME 0)
 set(PLI_HAVE_LINUX_RISCV64_RUNTIME 0)
 set(PLI_HAVE_WINDOWS_X86_64_RUNTIME 0)
 set(PLI_HAVE_WINDOWS_AARCH64_RUNTIME 0)
+set(PLI_WINDOWS_MINGW_INCLUDE_DIR "" CACHE PATH "MinGW headers for Windows runtime bitcode")
+option(PLI_REQUIRE_WINDOWS_RUNTIME "Require embedded Windows platform runtimes" OFF)
 
+# Add explicit MinGW headers when a release host does not have native sysroots.
+set(_cross_include_flags "")
 set(_cross_probe_src ${CMAKE_BINARY_DIR}/_cross_probe.c)
 file(WRITE ${_cross_probe_src} "#include <stdio.h>\nint main(void){return 0;}\n")
 foreach(_cross_target IN ITEMS
         x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu riscv64-unknown-linux-gnu
         x86_64-pc-windows-gnu aarch64-pc-windows-gnu)
+  set(_cross_include_flags "")
+  if(_cross_target MATCHES "windows" AND PLI_WINDOWS_MINGW_INCLUDE_DIR)
+    list(APPEND _cross_include_flags -isystem "${PLI_WINDOWS_MINGW_INCLUDE_DIR}")
+  endif()
   execute_process(
     COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -target ${_cross_target} -c ${_cross_probe_src}
+            ${_cross_include_flags}
             -o ${CMAKE_BINARY_DIR}/_cross_probe_${_cross_target}.o
     RESULT_VARIABLE _cross_rc OUTPUT_QUIET ERROR_QUIET)
   if(_cross_rc EQUAL 0)
@@ -554,6 +563,11 @@ foreach(_cross_target IN ITEMS
     endif()
   endif()
 endforeach()
+if(PLI_REQUIRE_WINDOWS_RUNTIME AND
+   (NOT PLI_HAVE_WINDOWS_X86_64_RUNTIME OR NOT PLI_HAVE_WINDOWS_AARCH64_RUNTIME))
+  message(FATAL_ERROR
+    "Windows platform runtimes are required; supply a valid PLI_WINDOWS_MINGW_INCLUDE_DIR")
+endif()
 # Vendored fallback: always embed the Linux x86_64 platform blob so
 # cross-compilation to Linux works from hosts without Linux system headers
 # (e.g. Windows, where clang -target x86_64-linux-gnu cannot find <stdio.h>).
@@ -1108,6 +1122,10 @@ foreach(target ${PLI_TARGETS})
   string(REPLACE "-" "_" target_suffix "_${target}")
   set(TARGET_BC_DIR ${CMAKE_BINARY_DIR}/bc/${target})
   set(TARGET_PLAT_BCS "")
+  set(_cross_include_flags "")
+  if(target MATCHES "windows" AND PLI_WINDOWS_MINGW_INCLUDE_DIR)
+    list(APPEND _cross_include_flags -isystem "${PLI_WINDOWS_MINGW_INCLUDE_DIR}")
+  endif()
   # Cross-target bitcode requires the target's system headers (stdio.h, ...).
   # On hosts without them (e.g. Windows dev machines), fall back to the
   # vendored prebuilt Linux x86_64 platform blob so cross-compilation works.
@@ -1116,6 +1134,7 @@ foreach(target ${PLI_TARGETS})
   file(WRITE ${_cross_test_src} "#include <stdio.h>\nint main(void){return 0;}\n")
   execute_process(
     COMMAND ${PLI_HOST_LLVM_TOOLS_DIR}/clang -target ${target} -c ${_cross_test_src}
+            ${_cross_include_flags}
             -o ${CMAKE_BINARY_DIR}/_cross_test_${target}.o
     RESULT_VARIABLE _cross_rc
     OUTPUT_QUIET ERROR_QUIET)
@@ -1183,6 +1202,7 @@ foreach(target ${PLI_TARGETS})
                 -ffunction-sections -fdata-sections
                 $<$<OR:$<STREQUAL:${target},x86_64-unknown-linux-gnu>,$<STREQUAL:${target},aarch64-unknown-linux-gnu>,$<STREQUAL:${target},riscv64-unknown-linux-gnu>>:-fPIC>
                 -target ${target}
+                ${_cross_include_flags}
                 -o ${TARGET_BC_DIR}/${base}.bc
         DEPENDS ${CMAKE_SOURCE_DIR}/${src}
         COMMENT "bitcode: ${base} for ${target}"
