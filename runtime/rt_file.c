@@ -172,17 +172,19 @@ int pli_file_open_ident(long long slot, const char *ident_expr, long long ident_
     return -1;
   if (is_output) {
     /* Write the label as the first line of the file (header label). */
-    fseek(rt_pli_files[slot], 0, SEEK_SET);
+    /* Route through the platform seam so the portable blob carries no
+     * host-libc symbol names (Darwin's fortified fwrite is "\01_fwrite"). */
+    pli_plat_fseek(rt_pli_files[slot], 0, SEEK_SET);
     if (ident_len > 0 && ident_expr) {
-      fwrite(ident_expr, 1, (size_t)ident_len, rt_pli_files[slot]);
+      pli_plat_fwrite(ident_expr, 1, (size_t)ident_len, rt_pli_files[slot]);
     }
-    fputc('\n', rt_pli_files[slot]);
-    fflush(rt_pli_files[slot]);
+    pli_plat_fputc('\n', rt_pli_files[slot]);
+    pli_plat_fflush(rt_pli_files[slot]);
   } else {
     /* Read the first line as label - not yet implemented (needs lvalue).
      * For now, just seek to skip the first line. */
-    char c;
-    while ((c = fgetc(rt_pli_files[slot])) != EOF && c != '\n') {
+    int c;
+    while ((c = pli_plat_fgetc(rt_pli_files[slot])) != EOF && c != '\n') {
       /* consume first line */
     }
   }
