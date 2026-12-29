@@ -16,6 +16,11 @@ set -u
 PLI=${PLI:-./build/cmake/pli}
 OUT=tests/driver/out/no_temp_files
 mkdir -p "$OUT"
+# Isolate TMPDIR so concurrent tests' transient pli-mem-* files don't race our counts.
+TMPDIR="$(pwd)/$OUT/tmp"
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
+export TMPDIR
 EXE=
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*|Windows_NT*) EXE=.exe ;;

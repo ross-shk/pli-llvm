@@ -3,8 +3,9 @@
 # Copyright 2026 Ross S. - pli-llvm: a PL/I compiler targeting LLVM
 # tests/driver/cross_smoke.sh — cross-compile examples/smoke_test.pli for every
 # supported triple and run it where this host can: native Linux, qemu-<arch>-
-# static, or wine64. A triple whose platform blob is not embedded SKIPs, so the
-# test stays green on hosts that only embed the host blob (ADR-397).
+# static, or wine64. A triple whose platform blob is not embedded (or whose
+# target backend is not compiled into this LLVM) SKIPs, so the test stays green
+# on hosts that only embed the host blob (ADR-397).
 set -u
 PLI=${PLI:-./build/cmake/pli}
 CLANG=${CLANG:-clang}
@@ -63,6 +64,10 @@ link_target() {
   if ! $PLI --triple "$triple" "$SRC" -o "$bin" 2>"$bin.err"; then
     if grep -qi "no embedded" "$bin.err"; then
       echo "SKIP: $triple link (no embedded platform runtime)"
+      return
+    fi
+    if grep -qi "no target\|cannot find target" "$bin.err"; then
+      echo "SKIP: $triple link (target backend not in this LLVM build)"
       return
     fi
     echo "FAIL: $triple link"

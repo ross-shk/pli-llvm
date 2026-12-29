@@ -167,7 +167,7 @@ Single command (recommended):
 ./build.sh test     # build and run tests
 ```
 
-`build.sh` fetches the pinned static LLVM into `~/pli-deps` (via `scripts/fetch_llvm_static.sh`), configures Ninja + clang, and builds `build/cmake/pli` — self-contained, no distro LLVM or external DLLs.
+`build.sh` fetches the pinned static LLVM into `~/pli-deps` (via `scripts/fetch_llvm_static.sh`), configures Ninja + clang in Release mode (`CMAKE_BUILD_TYPE=Release` overrides), and builds `build/cmake/pli` — self-contained, no distro LLVM or external DLLs. On hosts without MinGW headers, it also downloads the pinned llvm-mingw headers into `~/pli-mingw` (override with `PLI_MINGW_PREFIX` or `PLI_WINDOWS_MINGW_INCLUDE_DIR`) so Windows cross-compilation works out of the box.
 
 ### Windows
 
@@ -200,18 +200,28 @@ Add `--prefix /opt/pli` to install elsewhere. The default prefix may need `sudo`
 
 ## Cross-compilation
 
-Every `pli` binary embeds all four platform bitcodes by default:
+Every `pli` binary embeds the portable runtime plus platform blobs for all cross targets whose headers (or vendored blobs) are available at configure time:
 
 ```sh
-cmake -G Ninja -S . -B build/cmake
-cmake --build build/cmake -j
+./build.sh     # recommended: pinned LLVM + MinGW headers, then builds build/cmake/pli
 
 ./build/cmake/pli --triple x86_64-unknown-linux-gnu program.pli -o program
 ./build/cmake/pli --triple x86_64-pc-windows-gnu program.pli -o program.exe
 ./build/cmake/pli --triple arm64-apple-macosx15.0 program.pli -o program     # Apple Silicon
 ```
 
-Supported triples: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnu`. `arm64-apple-macosx15.0`, `x86_64-apple-macosx13.0`. The Darwin platform blob (`pli_rtplat.bc`) is vendored under `platform/darwin-runtime/arm64/` (ADR-396); the portable blob is universal and embedded once.
+To configure CMake directly instead of `./build.sh`, pass the pinned toolchain so `find_package(LLVM)` uses the static LLVM rather than a system/distro LLVM:
+
+```sh
+cmake -G Ninja -S . -B build/cmake \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER="$HOME/pli-deps/bin/clang" \
+  -DCMAKE_CXX_COMPILER="$HOME/pli-deps/bin/clang++" \
+  -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" \
+  -DPLI_WINDOWS_MINGW_INCLUDE_DIR="$HOME/pli-mingw/generic-w64-mingw32/include"
+```
+
+Embedded platform blobs cover Linux (`x86_64`, `aarch64`, `riscv64`), Windows (`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnu` — selected by arch+OS, any Windows triple version), and macOS arm64 (`arm64-apple-macosx15.0`). Object emission needs the matching backend in the LLVM build: the pinned macOS LLVM prefix includes X86 and AArch64 (not RISC-V); the pinned Linux prefix includes RISC-V too. The Darwin platform blob (`pli_rtplat.bc`) is vendored under `platform/darwin-runtime/arm64/` (ADR-396); Linux falls back to vendored blobs when target headers are missing; Windows blobs compile from MinGW headers (`PLI_WINDOWS_MINGW_INCLUDE_DIR`, or `~/pli-mingw` auto-detected by CMake). The portable blob is universal and embedded once.
 
 ## Layout
 

@@ -531,6 +531,10 @@ set(PLI_HAVE_LINUX_RISCV64_RUNTIME 0)
 set(PLI_HAVE_WINDOWS_X86_64_RUNTIME 0)
 set(PLI_HAVE_WINDOWS_AARCH64_RUNTIME 0)
 set(PLI_WINDOWS_MINGW_INCLUDE_DIR "" CACHE PATH "MinGW headers for Windows runtime bitcode")
+# Default to the pinned headers fetched by build.sh on manual reconfigures.
+if(NOT PLI_WINDOWS_MINGW_INCLUDE_DIR AND EXISTS "$ENV{HOME}/pli-mingw/generic-w64-mingw32/include/stdio.h")
+  set(PLI_WINDOWS_MINGW_INCLUDE_DIR "$ENV{HOME}/pli-mingw/generic-w64-mingw32/include" CACHE PATH "MinGW headers for Windows runtime bitcode" FORCE)
+endif()
 option(PLI_REQUIRE_WINDOWS_RUNTIME "Require embedded Windows platform runtimes" OFF)
 
 # Add explicit MinGW headers when a release host does not have native sysroots.
@@ -719,16 +723,21 @@ else()
   llvm_map_components_to_libnames(llvm_libs_core
     Core IRReader Support BitReader BitWriter Linker ProfileData)
   # MC/Target: the distro prefix builds all targets (initializeAllTargets()
-  # needs them all); the hermetic static prefix only builds X86+AArch64+RISCV,
-  # so map just those — other --triple values already diagnose "no target" at
-  # TargetMachine creation instead of failing configure.
+  # needs them all); the hermetic static prefix builds X86+AArch64 (plus RISCV
+  # on Linux), so map only what LLVM_TARGETS_TO_BUILD provides — other --triple
+  # values already diagnose "no target" at TargetMachine creation.
   if(PLI_LLVM_STATIC_PREFIX)
+    set(_pli_static_riscv_comps "")
+    if("RISCV" IN_LIST LLVM_TARGETS_TO_BUILD)
+      list(APPEND _pli_static_riscv_comps
+        RISCVCodeGen RISCVAsmParser RISCVDisassembler RISCVDesc RISCVInfo)
+    endif()
     llvm_map_components_to_libnames(llvm_libs_mc
       MC MCParser MCDisassembler Object BinaryFormat TargetParser AsmParser AsmPrinter
       CodeGen SelectionDAG GlobalISel Option
       X86CodeGen X86AsmParser X86Disassembler X86Desc X86Info
       AArch64CodeGen AArch64AsmParser AArch64Disassembler AArch64Desc AArch64Info
-      RISCVCodeGen RISCVAsmParser RISCVDisassembler RISCVDesc RISCVInfo
+      ${_pli_static_riscv_comps}
       WindowsManifest WindowsDriver LibDriver
       Passes LTO DTLTO)
   else()
