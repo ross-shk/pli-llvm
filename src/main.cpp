@@ -171,7 +171,7 @@ static void usage() {
          "                   pli_rtplat.bc is merged instead)\n"
          "  --flto=thin|full   whole-program optimization at link (in-process lld)\n"
          "  --triple <t>     target triple (default: host triple, in-process;\n"
-         "                   cross: linux-gnu, linux-musl, windows-gnu,\n"
+         "                   cross: linux-musl, windows-gnu,\n"
          "                   arm64-apple-macosx)\n"
          "  --target <t>     alias for --triple\n"
          "  -target <t>      alias for --triple\n"

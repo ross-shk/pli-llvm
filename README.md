@@ -200,26 +200,23 @@ Add `--prefix /opt/pli` to install elsewhere. The default prefix may need `sudo`
 
 ## Cross-compilation
 
-Every `pli` binary embeds the portable runtime plus platform blobs for the cross targets whose headers (or vendored blobs) are available at configure time. Pass `--triple <t>` (aliases: `--target <t>`, `-target <t>`); omitting `--triple` targets the host (`arm64-apple-darwin…` on Apple Silicon).
-
-Targets below are link-verified with a default `./build.sh` build (pinned LLVM with `X86`, `AArch64`, `RISCV` backends, MinGW headers in `~/pli-mingw`, vendored Linux/Darwin blobs):
+Every `pli` binary embeds the portable runtime plus platform blobs for the cross targets whose headers (or vendored blobs) are available at configure time. Pass `--target <triple>` (or `--triple`).
 
 | OS | Target triple(s) | Output |
 | --- | --- | --- |
-| Linux | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `riscv64-unknown-linux-gnu` | Statically linked ELF executable against the embedded musl sysroot |
-| Linux (musl spelling) | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `riscv64-unknown-linux-musl` | Same static musl link (platform blob is selected by arch + OS, so `-gnu` and `-musl` behave identically) |
+| Linux | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `riscv64-unknown-linux-musl` | Statically linked ELF executable against the embedded musl sysroot |
 | Windows (MinGW) | `x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnu` | PE32+ console `.exe` (`.exe` appended to an extensionless `-o`) |
 | macOS (Apple Silicon) | `arm64-apple-macosx15.0` (any macOS version suffix, e.g. `arm64-apple-macosx14.0`, matches the arm64 blob) | Mach-O arm64 executable linked via vendored `.tbd` stubs |
 
-Not embedded out of the box: `x86_64-pc-windows-msvc` (MSVC target — only MinGW platform blobs are embedded) and `x86_64-apple-macosx…` (only an arm64 Darwin platform blob is vendored). Custom/unsupported platform blobs can still be supplied with `--rt-platform <file.bc>`.
+Custom/unsupported platform blobs can be supplied with `--rt-platform <file.bc>`.
 
 ```sh
 ./build.sh     # recommended: pinned LLVM + MinGW headers, then builds build/cmake/pli
 
-./build/cmake/pli --triple x86_64-unknown-linux-gnu program.pli -o program
-./build/cmake/pli --triple riscv64-unknown-linux-gnu program.pli -o program-riscv64
+./build/cmake/pli --triple x86_64-unknown-linux-musl program.pli -o program
+./build/cmake/pli --triple riscv64-unknown-linux-musl program.pli -o program-riscv64
 ./build/cmake/pli --triple x86_64-pc-windows-gnu program.pli -o program.exe
-./build/cmake/pli --triple arm64-apple-macosx15.0 program.pli -o program     # Apple Silicon
+./build/cmake/pli --triple arm64-apple-macosx15.0 program.pli -o program     
 ```
 
 To configure CMake directly instead of `./build.sh`, pass the pinned toolchain so `find_package(LLVM)` uses the static LLVM rather than a system/distro LLVM:
