@@ -12,8 +12,9 @@ typedef pthread_mutex_t pli_mutex_native;
 typedef pthread_cond_t pli_cond_native;
 typedef pthread_once_t pli_once_native;
 typedef pthread_t pli_thread;
-/* Union-friendly wrapper: the initializer is nested one level, so the
- * portable pli_once box can initialize its native member. */
-#define PLI_ONCE_INIT { PTHREAD_ONCE_INIT }
+/* All-zero initializer: portable TUs compile this box on the build host, which
+ * may be macOS whose PTHREAD_ONCE_INIT carries a magic signature word that musl
+ * pthread_once rejects. pli_call_once manages the box state without pthread_once. */
+#define PLI_ONCE_INIT { 0 }
 
 #endif /* PLI_RT_PLAT_POSIX_H */

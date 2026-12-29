@@ -497,9 +497,20 @@ int pli_cond_timedwait(pli_cond *c, pli_mutex *m, long long timeout_ms) {
 }
 void pli_cond_signal(pli_cond *c) { pthread_cond_signal(&c->native); }
 void pli_cond_broadcast(pli_cond *c) { pthread_cond_broadcast(&c->native); }
-/* One-time initialisation for mutexes/conds that have no static initializer. */
+/* One-time initialisation for mutexes/conds that have no static initializer.
+ * Uses a target-compiled mutex plus a flag in the all-zero box instead of
+ * pthread_once so host-built portable blobs carry no OS-specific init bytes. */
+static pthread_mutex_t pli_once_mu = PTHREAD_MUTEX_INITIALIZER;
 void pli_call_once(pli_once *o, void (*fn)(void)) {
-  pthread_once(&o->native, fn);
+  int done = 0;
+  pthread_mutex_lock(&pli_once_mu);
+  memcpy(&done, o->box, sizeof(done));
+  if (!done) {
+    fn();
+    done = 1;
+    memcpy(o->box, &done, sizeof(done));
+  }
+  pthread_mutex_unlock(&pli_once_mu);
 }
 /* Spawn a thread running fn(arg); returns 0 on success. */
 int pli_spawn(pli_thread *th, void *(*fn)(void *), void *arg) {
