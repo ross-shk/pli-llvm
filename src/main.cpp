@@ -6,6 +6,7 @@
 // in-process object (integrated assembler) -> in-process lld link with the
 // embedded runtime. No subprocesses (ADR-225). See docs/ARCHITECTURE.md.
 #include <cstdlib>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
