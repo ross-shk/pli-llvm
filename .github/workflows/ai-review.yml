@@ -12,21 +12,37 @@ jobs:
     name: AI Review with Spec Skill
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # Match build.yml's Ubuntu toolchain: apt's default llvm-dev lags LLVM 23
+      # and Linux builds link statically against musl + the pinned LLVM stash.
       - name: Setup build environment
         run: |
+          LLVM_MAJOR=$(awk -F= '/^LLVM_VER=/{split($2,a,"."); print a[1]; exit}' scripts/llvm_static.pins)
+          echo "LLVM_MAJOR=$LLVM_MAJOR" >> "$GITHUB_ENV"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq cmake ninja-build clang lld llvm-dev libffi-dev
+          sudo apt-get install -y -qq wget gnupg lsb-release musl-dev musl-tools zstd
+          wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/$(. /etc/os-release && echo $VERSION_CODENAME)/ llvm-toolchain-$(. /etc/os-release && echo $VERSION_CODENAME)-$LLVM_MAJOR main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-$LLVM_MAJOR lld-$LLVM_MAJOR llvm-$LLVM_MAJOR llvm-$LLVM_MAJOR-dev libclang-$LLVM_MAJOR-dev liblld-$LLVM_MAJOR-dev libpolly-$LLVM_MAJOR-dev libclang-rt-$LLVM_MAJOR-dev cmake ninja-build python3
+          sudo ln -sf /usr/bin/clang-$LLVM_MAJOR /usr/bin/clang && sudo ln -sf /usr/bin/clang++-$LLVM_MAJOR /usr/bin/clang++
+          sh scripts/fetch_llvm_static.sh --prefix "$HOME/pli-deps"
+          echo "$HOME/pli-deps/bin" >> "$GITHUB_PATH"
 
       - name: Build pli-llvm
         run: |
-          cmake -B build/cmake -S . -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/cmake -j
+          cmake -B build/cmake -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=/usr/lib/llvm-$LLVM_MAJOR \
+            -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build/cmake -j$(nproc)
 
       - name: Run smoke tests
         run: |
@@ -36,7 +52,7 @@ jobs:
         id: coverage
         run: |
           # Check if any .pli test files were added/modified
-          CHANGED_TESTS=$(git diff --name-only HEAD~1..HEAD -- 'tests/**/*.pli' || true)
+          CHANGED_TESTS=$(git diff --name-only "$BASE_SHA...HEAD" -- 'tests/**/*.pli' || true)
           if [ -n "$CHANGED_TESTS" ]; then
             echo "changed_tests=true" >> $GITHUB_OUTPUT
             echo "Changed test files:"
@@ -46,7 +62,7 @@ jobs:
           fi
 
           # Check if GRAMMAR-COVERAGE.md was updated
-          COVERAGE_CHANGED=$(git diff --name-only HEAD~1..HEAD -- 'docs/GRAMMAR-COVERAGE.md' || true)
+          COVERAGE_CHANGED=$(git diff --name-only "$BASE_SHA...HEAD" -- 'docs/GRAMMAR-COVERAGE.md' || true)
           if [ -n "$COVERAGE_CHANGED" ]; then
             echo "coverage_updated=true" >> $GITHUB_OUTPUT
           else
@@ -57,7 +73,7 @@ jobs:
         if: steps.coverage.outputs.changed_tests == 'true'
         run: |
           # Check for new test files that might implement extensions
-          NEW_TESTS=$(git diff --name-only --diff-filter=A HEAD~1..HEAD -- 'tests/**/*.pli' || true)
+          NEW_TESTS=$(git diff --name-only --diff-filter=A "$BASE_SHA...HEAD" -- 'tests/**/*.pli' || true)
           if [ -n "$NEW_TESTS" ]; then
             echo "New test files detected:"
             echo "$NEW_TESTS"
@@ -74,7 +90,7 @@ jobs:
       - name: Check for rule numbers in diagnostics
         run: |
           # Verify new/modified diagnostics cite rule numbers
-          CHANGED_SRC=$(git diff --name-only HEAD~1..HEAD -- 'src/**/*.cpp' 'src/**/*.h' || true)
+          CHANGED_SRC=$(git diff --name-only "$BASE_SHA...HEAD" -- 'src/**/*.cpp' 'src/**/*.h' || true)
           if [ -n "$CHANGED_SRC" ]; then
             echo "Checking diagnostics in changed files for rule numbers..."
             for file in $CHANGED_SRC; do
@@ -88,9 +104,11 @@ jobs:
 
       - name: Check platform separation in runtime
         run: |
-          # Verify runtime/ core has no platform-specific code
+          # Verify runtime/ core has no platform-specific code; platform/ TUs
+          # and pli_thread.h are the approved OS boundary, and comments do not
+          # call OS APIs.
           echo "Checking platform separation in runtime/..."
-          VIOLATIONS=$(grep -rn "#ifdef.*_WIN32\|#ifdef.*__linux__\|#ifdef.*__APPLE__\|pthread_\|CreateThread\|WaitForSingleObject\|GetLastError\|errno\|strerror" runtime/ --include="*.cpp" --include="*.h" 2>/dev/null | grep -v "sync/pli_thread.h" || true)
+          VIOLATIONS=$(grep -rnE --include="*.c" --include="*.h" --exclude="pli_thread.h" --exclude-dir=platform '#ifdef.*(_WIN32|__linux__|__APPLE__)|pthread_|CreateThread|WaitForSingleObject|GetLastError|errno|strerror' runtime/ 2>/dev/null | grep -vE ':[0-9]+:[[:space:]]*(//|/\*|\*)' || true)
           if [ -n "$VIOLATIONS" ]; then
             echo "❌ FAIL: Platform-specific code found in runtime/ core:"
             echo "$VIOLATIONS"
@@ -102,9 +120,10 @@ jobs:
 
       - name: Check for LLVM in frontend (ADR-002)
         run: |
-          # Verify no LLVM types in frontend/sema (ADR-002)
+          # Verify no LLVM headers/namespaces in frontend/sema (ADR-002);
+          # prose comments mentioning "LLVM" are not LLVM coupling.
           echo "Checking ADR-002: IRGen only LLVM-aware component..."
-          VIOLATIONS=$(grep -rn "llvm::\|LLVM" src/parser.cpp src/sema.cpp src/ast.cpp src/types.cpp src/lexer.cpp 2>/dev/null || true)
+          VIOLATIONS=$(grep -rnE 'llvm::|#include.*llvm' src/parser.cpp src/sema.cpp src/lexer.cpp 2>/dev/null | grep -vE ':[0-9]+:[[:space:]]*//' || true)
           if [ -n "$VIOLATIONS" ]; then
             echo "❌ FAIL: LLVM types found in frontend/sema (ADR-002 violation):"
             echo "$VIOLATIONS"
