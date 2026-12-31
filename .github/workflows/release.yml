@@ -115,8 +115,8 @@ jobs:
             echo "$HOME/pli-deps/bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Fetch pinned MinGW headers (Linux)
-        if: runner.os == 'Linux'
+      - name: Fetch pinned MinGW headers (Unix)
+        if: runner.os != 'Windows'
         run: |
           # Linux packages provide musl headers only; MinGW headers are needed
           # to compile the Windows platform bitcode for every Linux artifact.
@@ -287,7 +287,7 @@ jobs:
               -DPLI_REQUIRE_WINDOWS_RUNTIME=ON \
               -DPLI_WINDOWS_MINGW_INCLUDE_DIR="$PLI_WINDOWS_MINGW_INCLUDE_DIR"
           elif [ "${{ runner.os }}" = "macOS" ]; then
-            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON
+            cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON -DPLI_REQUIRE_WINDOWS_RUNTIME=ON -DPLI_WINDOWS_MINGW_INCLUDE_DIR="$PLI_WINDOWS_MINGW_INCLUDE_DIR"
           else
             cmake -G Ninja -S . -B build/cmake -DPLI_LLVM_STATIC_PREFIX="$HOME/pli-deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLI_ALLOW_STALE_DARWIN_RUNTIME=ON -DPLI_REQUIRE_WINDOWS_RUNTIME=ON -DPLI_WINDOWS_MINGW_INCLUDE_DIR="$PLI_WINDOWS_MINGW_INCLUDE_DIR"
           fi
@@ -399,11 +399,9 @@ jobs:
             RUNNER=qemu-riscv64-static
           fi
           $RUNNER ./${{ matrix.platdir }}/pli /tmp/smoke.pli -o /tmp/smoke && $RUNNER /tmp/smoke
-          if [[ "${{ matrix.platdir }}" == linux-* ]]; then
-            # Prove packaged Linux releases can cross-compile both COFF targets.
-            $RUNNER ./${{ matrix.platdir }}/pli --target x86_64-pc-windows-gnu /tmp/smoke.pli -o /tmp/smoke-win64.exe
-            $RUNNER ./${{ matrix.platdir }}/pli --target aarch64-pc-windows-gnu /tmp/smoke.pli -o /tmp/smoke-winarm64.exe
-          fi
+          # Prove packaged Unix releases can cross-compile both COFF targets.
+          $RUNNER ./${{ matrix.platdir }}/pli --target x86_64-pc-windows-gnu /tmp/smoke.pli -o /tmp/smoke-win64.exe
+          $RUNNER ./${{ matrix.platdir }}/pli --target aarch64-pc-windows-gnu /tmp/smoke.pli -o /tmp/smoke-winarm64.exe
           # Self-containment proof (ADR-227): a bogus sysroot must not break
           # the link — the embedded sysroot wins over the host recipe.
           PLI_SYSROOT=/nonexistent-pli-test $RUNNER ./${{ matrix.platdir }}/pli /tmp/smoke.pli -o /tmp/smoke2 && $RUNNER /tmp/smoke2
