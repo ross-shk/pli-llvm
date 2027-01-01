@@ -1,0 +1,32 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_pd_pkg: package exports(u_pd_val);
+  define alias u_ix fixed bin(31);
+  define structure 1 u_inner, 2 v fixed bin(31);
+  u_pd_val: procedure returns(fixed bin(31));
+   dcl i type u_ix initial(42);
+   return(i);
+  end u_pd_val;
+ end ut_pd_pkg;
+ ut_pkg_a: package exports(pa_sig);
+  dcl u_sh condition external;
+  pa_sig: procedure;
+   signal condition (u_sh);
+  end pa_sig;
+ end ut_pkg_a;
+ ut_pkg_b: package exports(pb_reg);
+  dcl u_sh condition external;
+  pb_reg: procedure;
+   on condition (u_sh) begin;
+    put skip list('caught in pb');
+    signal condition (u_sh);
+   end;
+  end pb_reg;
+ end ut_pkg_b;
+ ut_package_define: procedure options(main);
+  dcl u_pd_val entry() external returns(fixed bin(31));
+  dcl pa_sig entry() external, pb_reg entry() external;
+  call pb_reg();
+  call pa_sig();
+  if u_pd_val() = 42 then
+   put skip list('PASS package define');
+ end ut_package_define;

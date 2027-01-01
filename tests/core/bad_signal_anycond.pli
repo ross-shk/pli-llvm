@@ -1,0 +1,3 @@
+ bad_signal_anycond: procedure options(main);
+  signal anycondition;
+ end bad_signal_anycond;

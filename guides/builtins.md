@@ -807,10 +807,6 @@ if present(opt) then put skip list('got:', opt);
 
 ## Misc built-ins
 
-### `ONCODE()` → FIXED BINARY
-
-Returns `1` inside an `ERROR` unit raised by `SIGNAL`, `0` elsewhere.
-
 ### `SYSPARM()` → CHARACTER(n)
 
 The value of the `--sysparm <s>` driver option, baked in at compile time.  
@@ -831,9 +827,9 @@ if system('test -f data.txt') = 0 then
 
 See [String built-ins](#string-built-ins).
 
-### `ONCODE()` → FIXED BINARY
+### `ONCODE()` → FIXED BINARY(31) *(IBM built-in, CF-10b)*
 
-Returns `1` inside an `ERROR` unit raised by `SIGNAL`, `0` elsewhere.
+Returns the runtime ONCODE value for the currently active condition (e.g., 600 for CONVERSION, 520 for SUBSCRIPTRANGE, 320 for ZERODIVIDE, 1000 for ERROR). Returns 0 when no condition handler is active.
 
 ### `ONKEY()` → BIT(1)
 
@@ -851,6 +847,44 @@ Returns the name of the file for which the current I/O condition (`ENDFILE`, `KE
 dcl f char(32);
 f = onfile();
 if f = '' then put skip list('no file condition active');
+```
+
+### `ONPROC()` / `ONPROCEDURE()` / `ONLOC()` → CHARACTER(64) *(IBM built-in, CF-10b)*
+
+Returns the name of the procedure that raised the current condition, blank-padded to 64 characters. Returns blanks when no condition handler is active. `ONPROC` and `ONPROCEDURE` are synonyms; `ONLOC` is an alias for `ONPROC` in this implementation.
+
+```pli
+on conversion begin;
+   put skip list('raised in: ' || onproc());
+end;
+```
+
+### `ONCONDCOND()` → CHARACTER(64) *(IBM built-in, CF-10b)*
+
+Returns the name of the condition that raised the current handler (e.g., `'CONVERSION'`, `'SUBSCRIPTRANGE'`), blank-padded to 64 characters. Returns blanks for fixed conditions (SIZE, ZERODIVIDE, etc.) and when no condition handler is active. For user conditions (condition keys > 0 or ≤ -2000000), returns the condition name.
+
+### `ONCONDID()` → FIXED BINARY(31) *(IBM built-in, CF-10b)*
+
+Returns the runtime ONCODE value for the current condition (e.g., 600 for CONVERSION, 520 for SUBSCRIPTRANGE). Returns 0 when no condition handler is active.
+
+### `ONCHAR()` → CHARACTER(1) *(IBM built-in, CF-10b)*
+
+**Expression form:** Returns the character that caused the current `CONVERSION` condition (the first invalid character in the source text), or a blank when no `CONVERSION` handler is active.
+
+**Pseudovariable form:** Assigning to `ONCHAR` replaces that character in the active conversion source buffer and signals a retry of the conversion.
+
+```pli
+on conversion onchar = '3';
+x = fixed('12x4');   /* retried as '1234' */
+```
+
+### `ONSOURCE()` → CHARACTER(n) *(IBM built-in, CF-10b)*
+
+**Pseudovariable form:** Assigning to `ONSOURCE` replaces the entire conversion source buffer and signals a retry of the conversion. The assigned string must be a character string; it is truncated or padded to the buffer length.
+
+```pli
+on conversion onsource = '123';
+y = fixed('abcd');   /* retried as '123' */
 ```
 
 ### `EMPTY()` → AREA

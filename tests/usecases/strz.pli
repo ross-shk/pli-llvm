@@ -1,0 +1,18 @@
+ /* Regression test for compiler condition and entry semantics. */
+ (strz): ut_strz: procedure options(main);
+   dcl s char(3) initial('ab');
+
+   on stringsize begin;
+     on stringsize system;
+     s = 'ab';
+     go to fin;
+   end;
+
+   s = 'abcdef';
+   put skip list('bad: strz did not raise');
+   return;
+   
+  fin:
+    if length(s) = 3 then
+      put skip list('PASS strz trap');
+ end ut_strz;

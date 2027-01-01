@@ -1,0 +1,22 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_on_unit_env: procedure options(main);
+  dcl 1 rec, 2 v fixed bin(31);
+  dcl p_loc pointer;
+  dcl p2 pointer;
+  dcl c fixed bin(31) initial(0);
+  rec.v = 1;
+  allocate rec set(p2);
+  p_loc = addr(rec);
+  on error begin;
+   p_loc -> rec.v = 99;
+   allocate rec set(p2);
+   free p2 -> rec;
+   c = 7;
+   go to fin;
+  end;
+  signal error;
+ fin:
+  free p_loc -> rec;
+  if c = 7 then
+   put skip list('PASS on unit env');
+ end ut_on_unit_env;

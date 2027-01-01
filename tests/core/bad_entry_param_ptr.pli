@@ -1,0 +1,5 @@
+ bad_entry_param_ptr: procedure options(main);
+  dcl cb entry(fixed bin(31)) external;
+  dcl p pointer;
+  call cb(p);
+ end bad_entry_param_ptr;

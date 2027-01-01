@@ -1,0 +1,6 @@
+ define structure 1 u_s1, 2 v fixed bin(31);
+ define structure 1 u_s2, 2 v fixed bin(31);
+ bad_strong_struct: procedure options(main);
+  dcl x type u_s1, y type u_s2;
+  y = x;
+ end bad_strong_struct;

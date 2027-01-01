@@ -6,6 +6,7 @@
 /* The ON state is per-task (QR2.8): rt_sched.h hands out the copy that
  * belongs to the running task (ADR-234). */
 #include "rt_sched.h"
+#include <stdint.h>
 /* stderr printing routes through pli_plat_fprintf (the platform seam). */
 
 void pli_signal_error(const char *msg) {
@@ -72,6 +73,7 @@ void rt_pli_on_push(long long key, long long id, void *fn, void *ctx) {
   st->on_stack[st->on_sp].id = id;
   st->on_stack[st->on_sp].fn = fn;
   st->on_stack[st->on_sp].ctx = ctx;
+  st->on_stack[st->on_sp].snap = 0;
   ++st->on_sp;
 }
 
@@ -158,25 +160,31 @@ void rt_pli_on_pop(long long key) {
  * walks versus the separate pli_on_top_cond + pli_on_top_ctx pair. */
 long long pli_on_top_pair(long long key, char *ctx_out) {
   pli_task_local *st = on_state();
-  for (int i = st->on_sp - 1; i >= 0; --i)
-    if (st->on_stack[i].key == key) {
-      *(void **)ctx_out = st->on_stack[i].ctx;
-      return st->on_stack[i].id;
-    }
+  for (int pass = 0; pass < 2; ++pass) {
+    long long want = pass == 0 ? key : -14LL;
+    if (pass == 1 && (key == -14LL || key == RT_FINISH_KEY))
+      break;
+    for (int i = st->on_sp - 1; i >= 0; --i)
+      if (st->on_stack[i].key == want) {
+        *(void **)ctx_out = st->on_stack[i].ctx;
+        return st->on_stack[i].id;
+      }
+  }
   *(void **)ctx_out = NULL;
   return 0;
 }
-/* T2b/T4: combined scan — return the top handler address for `key` and
- * write its capture context through `ctx_out` in a single pass, halving
- * the per-SIGNAL stack walks versus the separate pli_on_top_fn +
- * pli_on_top_ctx pair. */
 char *pli_on_top_fn_pair(long long key, char *ctx_out) {
   pli_task_local *st = on_state();
-  for (int i = st->on_sp - 1; i >= 0; --i)
-    if (st->on_stack[i].key == key) {
-      *(void **)ctx_out = st->on_stack[i].ctx;
-      return (char *)st->on_stack[i].fn;
-    }
+  for (int pass = 0; pass < 2; ++pass) {
+    long long want = pass == 0 ? key : -14LL;
+    if (pass == 1 && (key == -14LL || key == RT_FINISH_KEY))
+      break;
+    for (int i = st->on_sp - 1; i >= 0; --i)
+      if (st->on_stack[i].key == want) {
+        *(void **)ctx_out = st->on_stack[i].ctx;
+        return (char *)st->on_stack[i].fn;
+      }
+  }
   *(void **)ctx_out = NULL;
   return NULL;
 }
@@ -206,7 +214,11 @@ void pli_signal_finish(char *fn) {
     void (*fn)(void *);
   } u;
   u.obj = h;
+  /* Push an ON context around the FINISH unit so the ON builtins read the
+   * condition; pop restores the caller's ONCODE. */
+  pli_on_ctx_push((long long)RT_FINISH_KEY, 0, NULL, 0, NULL, 0);
   u.fn(ctx);
+  pli_on_ctx_pop();
 }
 
 void pli_on_push_error(long long id, char *fn, char *ctx) {
@@ -260,6 +272,14 @@ void pli_on_inherit(pli_task_local *dst) {
    * on_cap with a now-freed on_stack. */
   dst->on_sp = 0;
   dst->on_cap = 0;
+  /* The ON context stack and CONVERSION retry state are transient per
+   * handler invocation and are never inherited by a new task. */
+  dst->on_ctx_sp = 0;
+  dst->conv_buf = NULL;
+  dst->conv_lenp = NULL;
+  dst->conv_cap = 0;
+  dst->conv_bad_idx = 0;
+  dst->conv_retry = 0;
   int n = 0;
   for (int i = 0; i < src->on_sp; ++i)
     if (src->on_stack[i].key != RT_FINISH_KEY)
@@ -282,6 +302,304 @@ int pli_oncode(void) {
 }
 void pli_set_oncode(int c) {
   on_state()->oncode = c;
+}
+
+/* ON context (IBM built-ins, CF-10b): one frame per handler invocation,
+ * tracking the raised condition so ONPROC/ONLOC/ONCONDCOND/ONCONDID/ONCODE
+ * read task-local state. pli_on_ctx_push saves the previous ONCODE, sets the
+ * new one and pushes the frame; pli_on_ctx_pop restores the saved ONCODE. */
+static PLI_ALWAYS_INLINE void ctx_fill(char *dst, long long cap, const char *src,
+                                       long long len) {
+  long long n = (len < 0) ? 0 : (len > cap ? cap : len);
+  for (long long i = 0; i < n; ++i)
+    dst[i] = src[i];
+  for (long long i = n; i < cap; ++i)
+    dst[i] = ' ';
+}
+
+void pli_on_ctx_push(long long key, long long code, const char *proc,
+                     long long proc_len, const char *cond, long long cond_len) {
+  pli_task_local *st = on_state();
+  if (st->on_ctx_sp == st->on_ctx_cap) {
+    int cap = st->on_ctx_cap ? st->on_ctx_cap * 2 : 8;
+    pli_on_ctx_frame *ns = (pli_on_ctx_frame *)pli_plat_realloc(
+        st->on_ctx, (size_t)cap * sizeof *ns);
+    if (!ns)
+      pli_abort("ON context stack out of memory");
+    st->on_ctx = ns;
+    st->on_ctx_cap = cap;
+  }
+  pli_on_ctx_frame *f = &st->on_ctx[st->on_ctx_sp++];
+  f->saved_oncode = st->oncode;
+  f->key = key;
+  f->code = code;
+  st->oncode = (int)code;
+  ctx_fill(f->proc, PLI_ON_CTX_NAME, proc ? proc : "", proc ? proc_len : 0);
+  ctx_fill(f->cond, PLI_ON_CTX_NAME, cond ? cond : "", cond ? cond_len : 0);
+}
+
+void pli_on_ctx_pop(void) {
+  pli_task_local *st = on_state();
+  if (st->on_ctx_sp > 0) {
+    --st->on_ctx_sp;
+    st->oncode = st->on_ctx[st->on_ctx_sp].saved_oncode;
+  }
+}
+
+/* The top context frame, or NULL (and 0) out of context. */
+static PLI_ALWAYS_INLINE int ctx_top(pli_on_ctx_frame **out) {
+  pli_task_local *st = on_state();
+  if (st->on_ctx_sp <= 0) {
+    *out = NULL;
+    return 0;
+  }
+  *out = &st->on_ctx[st->on_ctx_sp - 1];
+  return 1;
+}
+
+/* ONPROC()/ONPROCEDURE()/ONLOC(): the raiser procedure name, CHAR(64)
+ * blank-padded in context, blanks out of context. */
+void pli_onproc(char *buf, long long cap) {
+  pli_on_ctx_frame *f;
+  if (!ctx_top(&f))
+    ctx_fill(buf, cap, "", 0);
+  else
+    ctx_fill(buf, cap, f->proc, PLI_ON_CTX_NAME);
+}
+
+/* ONCONDCOND(): the raised condition name, CHAR(64), only for user
+ * (CONDITION) contexts; a null (blank) string otherwise. */
+void pli_oncondcond(char *buf, long long cap) {
+  pli_on_ctx_frame *f;
+  if (!ctx_top(&f) || !(f->key > 0 || f->key <= -2000000))
+    ctx_fill(buf, cap, "", 0);
+  else
+    ctx_fill(buf, cap, f->cond, PLI_ON_CTX_NAME);
+}
+
+/* ONCONDID(): the IBM ONCONDID code of the raised condition, 0 out of
+ * context. User conditions (positive FNV key or internal <= -2000000) are 3. */
+int pli_oncondid(void) {
+  pli_on_ctx_frame *f;
+  if (!ctx_top(&f))
+    return 0;
+  if (f->key > 0 || f->key <= -2000000)
+    return 3; /* CONDITION */
+  switch (f->key) {
+    case 0: return 7;    /* ERROR */
+    case -1: return 15;  /* SIZE */
+    case -2: return 19;  /* SUBSCRIPTRANGE */
+    case -3: return 23;  /* ZERODIVIDE */
+    case -4: return 4;   /* CONVERSION */
+    case -5: return 17;  /* STRINGRANGE */
+    case -6: return 8;   /* FINISH */
+    case -7: return 1;   /* AREA */
+    case -8: return 22;  /* UNDERFLOW */
+    case -9: return 13;  /* OVERFLOW */
+    case -10: return 9;  /* FIXEDOVERFLOW */
+    case -11: return 18; /* STRINGSIZE */
+    case -12: return 16; /* STORAGE */
+    case -15: return 2;  /* ATTENTION */
+    default: break;
+  }
+  if (f->key >= -1000 && f->key < -2000) return 5;   /* ENDFILE */
+  if (f->key >= -2000 && f->key < -3000) return 21;  /* UNDEFINEDFILE */
+  if (f->key >= -3000 && f->key < -4000) return 6;   /* ENDPAGE */
+  if (f->key >= -4000 && f->key < -5000) return 14;  /* RECORD */
+  if (f->key >= -5000 && f->key < -6000) return 11;  /* KEY */
+  if (f->key >= -6000 && f->key < -7000) return 12;  /* NAME */
+  return 0;
+}
+
+/* Metadata-limited ON builtins (CF-10b): the compiler does not track line
+ * numbers, subscripts or offsets, so IBM's zero defaults are returned. */
+int pli_onoffset(void) { return 0; }
+int pli_online(void) { return 0; }
+int pli_onsubscript(void) { return 0; }
+int pli_onlbound(void) { return 0; }
+int pli_onhbound(void) { return 0; }
+
+/* Flush list output so condition diagnostics precede handler output. */
+static void rt_cond_flush(void) {
+  rt_flush_stdout();
+  pli_plat_fflush(pli_plat_stdout());
+}
+
+void pli_stringsize(void) {
+  rt_cond_flush();
+  pli_plat_fprintf(pli_plat_stderr(), "STRINGSIZE: string truncated\n");
+}
+
+void pli_zdiv_msg(void) {
+  rt_cond_flush();
+  pli_plat_fprintf(pli_plat_stderr(), "ZERODIVIDE: division by zero\n");
+}
+
+void pli_subrg_msg(void) {
+  rt_cond_flush();
+  pli_plat_fprintf(pli_plat_stderr(), "SUBSCRIPTRANGE: subscript out of range\n");
+}
+
+void pli_conv_msg(void) {
+  rt_cond_flush();
+  pli_plat_fprintf(pli_plat_stderr(), "CONVERSION: invalid numeric conversion\n");
+}
+
+void pli_cond_msg(const char *name, long long len, long long key) {
+  (void)key;
+  rt_cond_flush();
+  if (len < 0)
+    len = 0;
+  pli_plat_fprintf(pli_plat_stderr(), "CONDITION condition raised: %.*s\n",
+                   (int)len, name ? name : "");
+}
+
+void pli_on_snap_top(void) {
+  pli_task_local *st = on_state();
+  if (st->on_sp > 0)
+    st->on_stack[st->on_sp - 1].snap = 1;
+}
+
+void pli_on_snap(long long key) {
+  pli_task_local *st = on_state();
+  for (int pass = 0; pass < 2; ++pass) {
+    long long want = pass == 0 ? key : -14LL;
+    if (pass == 1 && (key == -14LL || key == RT_FINISH_KEY))
+      break;
+    for (int i = st->on_sp - 1; i >= 0; --i) {
+      if (st->on_stack[i].key != want)
+        continue;
+      if (st->on_stack[i].snap) {
+        rt_cond_flush();
+        pli_plat_fprintf(pli_plat_stdout(),
+                         "SNAP: condition raised (ONCODE diagnostic), oncode=%d\n",
+                         st->oncode);
+        pli_plat_fflush(pli_plat_stdout());
+      }
+      return;
+    }
+  }
+}
+
+/* RESIGNAL (rule 91): invoke the next eligible unit below the innermost
+   matching frame. The inner unit is still running and stays on the stack. */
+long long pli_resignal_run(long long key, long long code) {
+  pli_task_local *st = on_state();
+  int first = -1;
+  for (int i = st->on_sp - 1; i >= 0; --i) {
+    if (st->on_stack[i].key == key) {
+      first = i;
+      break;
+    }
+  }
+  if (first < 0) {
+    for (int i = st->on_sp - 1; i >= 0; --i) {
+      if (st->on_stack[i].key == -14LL) {
+        first = i;
+        break;
+      }
+    }
+  }
+  for (int j = first - 1; j >= 0; --j) {
+    pli_on_frame fr = st->on_stack[j];
+    if (fr.key != key && fr.key != -14LL)
+      continue;
+    if (!fr.fn)
+      return 0;
+    /* Push an ON context around the outer unit so the ON builtins read the
+     * resignaled condition; pop restores the caller's ONCODE. */
+    pli_on_ctx_push((long long)key, (long long)code, NULL, 0, NULL, 0);
+    typedef void (*OnFn)(void *);
+    union { void *p; OnFn f; } u;
+    u.p = fr.fn;
+    u.f(fr.ctx);
+    pli_on_ctx_pop();
+    return 1;
+  }
+  return 0;
+}
+
+static long long rt_clamp_len(long long n, long long cap) {
+  if (n < 0)
+    return 0;
+  return n > cap ? cap : n;
+}
+
+void pli_conv_begin(char *buf, char *lenp, long long cap) {
+  long long *lenptr = (long long *)lenp;
+  pli_task_local *st = on_state();
+  st->conv_buf = buf;
+  st->conv_lenp = lenptr;
+  st->conv_cap = cap;
+  st->conv_retry = 0;
+  long long n = lenptr ? *lenptr : 0;
+  long long bad = 0;
+  int found = 0;
+  for (long long i = 0; i < n; ++i) {
+    char c = buf[i];
+    if ((c >= '0' && c <= '9') || c == ' ' || c == '+' || c == '-' ||
+        c == '.' || c == 'e' || c == 'E')
+      continue;
+    bad = i;
+    found = 1;
+    break;
+  }
+  st->conv_bad_idx = found ? bad : 0;
+}
+
+long long pli_onchar_get(void) {
+  pli_task_local *st = on_state();
+  if (!st->conv_buf || !st->conv_lenp)
+    return 32; /* blank outside a CONVERSION */
+  long long n = *st->conv_lenp;
+  if (st->conv_bad_idx < 0 || st->conv_bad_idx >= n)
+    return 32; /* blank outside a CONVERSION */
+  return (long long)(unsigned char)st->conv_buf[st->conv_bad_idx];
+}
+
+void pli_onchar_set(long long c) {
+  pli_task_local *st = on_state();
+  if (!st->conv_buf || !st->conv_lenp)
+    return;
+  long long n = *st->conv_lenp;
+  if (st->conv_bad_idx < 0 || st->conv_bad_idx >= n)
+    return;
+  st->conv_buf[st->conv_bad_idx] = (char)c;
+  st->conv_retry = 1;
+}
+
+void pli_onsource_char_set(char *src, long long n) {
+  pli_task_local *st = on_state();
+  if (!st->conv_buf || !st->conv_lenp)
+    return;
+  long long len = rt_clamp_len(n, st->conv_cap);
+  pli_memcpy(st->conv_buf, src, (size_t)len);
+  *st->conv_lenp = len;
+  st->conv_retry = 1;
+}
+
+long long pli_conv_retry_get(void) {
+  return on_state()->conv_retry;
+}
+
+void pli_conv_save(char *dst) {
+  long long *d = (long long *)dst;
+  pli_task_local *st = on_state();
+  d[0] = (long long)(uintptr_t)st->conv_buf;
+  d[1] = (long long)(uintptr_t)st->conv_lenp;
+  d[2] = st->conv_cap;
+  d[3] = st->conv_bad_idx;
+  d[4] = st->conv_retry;
+}
+
+void pli_conv_restore(char *src) {
+  const long long *s = (const long long *)src;
+  pli_task_local *st = on_state();
+  st->conv_buf = (char *)(uintptr_t)s[0];
+  st->conv_lenp = (long long *)(uintptr_t)s[1];
+  st->conv_cap = s[2];
+  st->conv_bad_idx = s[3];
+  st->conv_retry = s[4];
 }
 
 /* ONKEY() (rule (123), Appendix 1): returns BIT(1) = 1 if a SIGNAL is

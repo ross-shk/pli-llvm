@@ -46,12 +46,32 @@ typedef struct {
   long long id;  /* handler id; 0 = the system action */
   void *fn;      /* compiled handler address; NULL = system action */
   void *ctx;     /* capture context; NULL when the unit touches no automatics */
+  long long snap; /* SNAP option: print condition summary before the unit */
 } pli_on_frame;
+
+/* Fixed maximum sizes of the raiser procedure and condition names in an ON
+ * context frame (IBM ONPROC/ONCONDCOND return CHAR(64), blank-padded). */
+#define PLI_ON_CTX_NAME 64
+
+/* ON context (IBM built-ins): one frame per handler invocation, tracking the
+ * raised condition so ONPROC/ONLOC/ONCONDCOND/ONCONDID/ONCODE read it from
+ * task-local state. Flushed whenever the handler is entered and restored on
+ * return. */
+typedef struct {
+  int saved_oncode;   /* the previous task ONCODE, restored on pop */
+  long long key;      /* the raised condition key */
+  long long code;     /* the ONCODE for this frame */
+  char proc[PLI_ON_CTX_NAME]; /* raiser procedure name, blank-padded */
+  char cond[PLI_ON_CTX_NAME]; /* condition name, blank-padded */
+} pli_on_ctx_frame;
 
 typedef struct {
   pli_on_frame *on_stack; /* heap-grown ON-unit stack */
   int on_sp;              /* its depth */
   int on_cap;             /* its allocated capacity */
+  pli_on_ctx_frame *on_ctx; /* heap-grown ON context stack */
+  int on_ctx_sp;            /* its depth */
+  int on_ctx_cap;           /* its allocated capacity */
   int oncode;                        /* ONCODE */
   int on_source;                     /* the pending ONSOURCE key */
   void *ctl_vars;                    /* the CONTROLLED table (rt_storage.c) */
@@ -60,6 +80,13 @@ typedef struct {
   long long ctl_cache_key;           /* the CONTROLLED freelist shape */
   void *ctl_cache_bytes;             /* the CONTROLLED freelist buffer */
   long long ctl_cache_len;           /* its length */
+  /* CONVERSION retry state (rule 94): live source buffer of the active
+     conversion and the pseudovariable flags set by its ON-unit. */
+  char *conv_buf;
+  long long *conv_lenp;
+  long long conv_cap;
+  long long conv_bad_idx;
+  long long conv_retry;
   void *finish_fn;                   /* FINISH (rule 94, ADR-322): the task's
                                       * procedure, named by the spawn wrapper;
                                       * NULL outside a task */

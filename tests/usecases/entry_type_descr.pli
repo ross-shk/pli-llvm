@@ -1,0 +1,16 @@
+/* Regression test for compiler condition and entry semantics. */
+ define structure 1 u_pt_t, 2 x fixed bin(31), 2 y fixed bin(31);
+ ut_entry_type_descr: procedure options(main);
+  dcl cb entry(pointer, type u_pt_t) variable;
+  dcl p type u_pt_t;
+  p.x = 4;
+  p.y = 5;
+  cb = take_pt;
+  call cb(null(), p);
+  return;
+ take_pt: procedure(r, t);
+  dcl r pointer, t type u_pt_t;
+  if t.x = 4 then
+   put skip list('PASS typed entry descr');
+ end take_pt;
+ end ut_entry_type_descr;

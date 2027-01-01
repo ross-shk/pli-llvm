@@ -554,14 +554,19 @@ void Sema::resolvePackageExports() {
   }
 }
 
+static const Type* lookupAlias(Scope* sc, const std::string& name);
+
 // Extension (ADR-109): a package contributes scope and linkage only; DECLARE
 // statements inside a PACKAGE body are collected into rootScope_ during pass
 // 1b so they become module-scope globals accessible by member procedures.
 void Sema::processPackage(Proc* p) {
   for (auto& b : p->body) {
-    if (!b || b->kind == Stmt::Null || b->kind == Stmt::Declare)
-      continue; // DECLAREs handled in pass 1b; procedure bodies already hoisted
-    d_.error(b->loc, "only DECLARE and PROCEDURE may appear in a PACKAGE body (ADR-109)", "");
+    if (!b || b->kind == Stmt::Null || b->kind == Stmt::Declare ||
+        b->kind == Stmt::DefineAlias || b->kind == Stmt::DefineOrdinal ||
+        b->kind == Stmt::DefineStructure)
+      continue; // DECLAREs and DEFINEs handled in pass 1b; bodies hoisted
+    d_.error(b->loc,
+             "only DECLARE, DEFINE and PROCEDURE may appear in a PACKAGE body (ADR-109)", "");
   }
 }
 
@@ -580,8 +585,19 @@ bool Sema::run(Program& prog, bool compileOnly) {
   // Extension (ADR-114): file-scope DEFINE ALIAS registers in the root
   // scope before any procedure resolves TYPE references against it.
   for (auto& d : prog.defines) {
-    if (d && d->kind == Stmt::DefineAlias)
-      defineAlias(rootScope_, d->name, d->aliasTy, d->loc);
+    if (d && d->kind == Stmt::DefineAlias) {
+      Type aty = d->aliasTy;
+      if (!d->aliasTypeRef.empty()) {
+        const Type* rt = lookupAlias(rootScope_, d->aliasTypeRef);
+        if (rt) {
+          aty = *rt;
+          if (!d->aliasTy.dims.empty())
+            aty.dims = d->aliasTy.dims;
+        }
+      }
+      aty = resolveDescrType(aty, rootScope_, d->loc);
+      defineAlias(rootScope_, d->name, aty, d->loc);
+    }
     if (d && d->kind == Stmt::DefineOrdinal)
       defineOrdinal(rootScope_, d.get(), d->loc, nullptr);
     if (d && d->kind == Stmt::DefineStructure) {
@@ -643,7 +659,7 @@ bool Sema::run(Program& prog, bool compileOnly) {
     if (!p->isPackage)
       continue;
     beginScopes_.clear();
-    collectDecls(p->body, rootScope_, p.get(), true);
+    collectDecls(p->body, scopeFor(p.get()), p.get(), true);
     resolvePendingBased(p.get());
   }
 
@@ -1585,14 +1601,121 @@ static bool hasDynamicMember(const Type& ty) {
   return false;
 }
 
+Type Sema::resolveDescrType(const Type& in, Scope* sc, SourceLoc loc) {
+  bool pBv = in.paramByVal, pBa = in.paramByAddr, pLim = in.limitedEntry;
+  int pDir = in.paramDir;
+  bool wild = in.wildcardDescr;
+  auto dims = in.dims;
+  Type t = in;
+  if (!in.typeRef.empty()) {
+    const Type* aty = lookupOrdinal(sc, in.typeRef);
+    if (!aty)
+      aty = lookupAlias(sc, in.typeRef);
+    if (!aty)
+      d_.error(loc, "unknown TYPE alias '" + in.typeRef + "' in ENTRY descriptor", "(38)");
+    else
+      t = *aty;
+    t.typeRef.clear();
+  } else if (!in.likeRef.empty()) {
+    std::vector<std::string> parts;
+    size_t b = 0, dot;
+    while ((dot = in.likeRef.find('.', b)) != std::string::npos) {
+      parts.push_back(in.likeRef.substr(b, dot - b));
+      b = dot + 1;
+    }
+    parts.push_back(in.likeRef.substr(b));
+    Symbol* sym = lookup(sc, parts[0]);
+    if (!sym) {
+      d_.error(loc, "unknown LIKE reference '" + in.likeRef + "' in ENTRY descriptor", "(38)");
+    } else {
+      const Type* cur = &sym->ty;
+      bool ok = true;
+      for (size_t i = 1; i < parts.size(); ++i) {
+        if (!cur->isStruct()) { ok = false; break; }
+        const Type* next = nullptr;
+        for (const auto& m : cur->members)
+          if (m->name == parts[i]) { next = &m->ty; break; }
+        if (!next) { ok = false; break; }
+        cur = next;
+      }
+      if (!ok)
+        d_.error(loc, "LIKE reference '" + in.likeRef + "' does not name a member", "(43)");
+      else
+        t = *cur;
+    }
+    t.likeRef.clear();
+  }
+  if (!dims.empty())
+    t.dims = dims;
+  for (auto& m : t.members)
+    m->ty = resolveDescrType(m->ty, sc, loc);
+  for (auto& d : t.entryParams)
+    d = resolveDescrType(d, sc, loc);
+  if (t.entryRetTy)
+    t.entryRetTy = std::make_shared<Type>(resolveDescrType(*t.entryRetTy, sc, loc));
+  t.paramByVal = t.paramByVal || pBv;
+  t.paramByAddr = t.paramByAddr || pBa;
+  t.limitedEntry = t.limitedEntry || pLim;
+  if (pDir)
+    t.paramDir = pDir;
+  t.wildcardDescr = t.wildcardDescr || wild;
+  return t;
+}
+
+void Sema::checkParamTypes(const std::vector<Type>& dps, const std::vector<ExprP>& args,
+                           SourceLoc loc) {
+  size_t n = dps.size() < args.size() ? dps.size() : args.size();
+  for (size_t i = 0; i < n; ++i) {
+    const Type& pty = dps[i];
+    const Expr* a = args[i].get();
+    if (!a || pty.wildcardDescr || a->kind == Expr::Star)
+      continue;
+    if (pty.isEntry()) {
+      // Program-control parameters require an ENTRY argument (IBM 8796).
+      if (!a->ty.isEntry()) {
+        d_.error(a->loc, "argument: ENTRY parameter requires an ENTRY argument, found " +
+                             a->ty.desc(),
+                 "(38)");
+        continue;
+      }
+      if (pty.limitedEntry && !a->ty.limitedEntry) {
+        // LIMITED is accepted where ENTRY is permitted; non-limited into
+        // LIMITED is restricted to procedure constants (IBM 8666, 9420).
+        if (!(a->sym && a->sym->kind == Symbol::ProcName))
+          d_.error(a->loc, "argument: a LIMITED ENTRY parameter requires a LIMITED entry",
+                   "(38)");
+      }
+      continue;
+    }
+    if (pty.isVoid())
+      continue;
+    checkAssignable(pty, a->ty, a->loc, "argument");
+  }
+  (void)loc;
+}
+
 void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isStatic) {
   for (auto& s : body) {
     if (!s)
       continue;
     if (s->kind == Stmt::DefineAlias) {
-      // DEFINE ALIAS (extension, ADR-114): register the parser-built type
-      // in this scope's alias namespace (separate from variables).
-      defineAlias(sc, s->name, s->aliasTy, s->loc);
+      // DEFINE ALIAS (extension, ADR-114): TYPE alias-of-alias and ENTRY
+      // descriptors resolve their referenced types before registration.
+      Type aty = s->aliasTy;
+      if (!s->aliasTypeRef.empty()) {
+        const Type* rt = lookupOrdinal(sc, s->aliasTypeRef);
+        if (!rt)
+          rt = lookupAlias(sc, s->aliasTypeRef);
+        if (!rt) {
+          d_.error(s->loc, "unknown TYPE alias '" + s->aliasTypeRef + "'", "(114)");
+          continue;
+        }
+        aty = *rt;
+        if (!s->aliasTy.dims.empty())
+          aty.dims = s->aliasTy.dims;
+      }
+      aty = resolveDescrType(aty, sc, s->loc);
+      defineAlias(sc, s->name, aty, s->loc);
       continue;
     }
     if (s->kind == Stmt::DefineOrdinal) {
@@ -1729,6 +1852,8 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
           item.sym = sym;
           continue;
         }
+        if (item.internalAttr && !item.isCondition)
+          d_.warn(item.loc, "attribute INTERNAL is accepted but has no effect in this stage", "(15)");
         if (item.isCondition) {
           // DECLARE name CONDITION; (rule 9): register the programmer-named
           // condition so subsequent SIGNAL/ON CONDITION(name) resolve it. Use
@@ -1737,57 +1862,102 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
           prog_->condNames.push_back(item.name);
           Symbol* sym = declare(sc, item.name, Type::voidTy(), item.loc, Symbol::ProcName, false);
           sym->isCond = true;
+          sym->hasCondKey = true;
+          // IBM 22885: a condition is EXTERNAL by default (shared by name
+          // across packages/objects); INTERNAL gets a module-local key.
+          if (item.internalAttr)
+            sym->condKey = -2000000 - (++condSerial_);
+          else
+            sym->condKey = (int)(unsigned)((fnv1a(item.name.data(), item.name.size()) & 0x7FFFFFFFU) + 1);
           item.sym = sym;
           continue;
         }
+        if (item.isEntry || item.entryVariable) {
+          for (auto& d : item.entryParams)
+            d = resolveDescrType(d, sc, item.loc);
+          item.entryRetTy = resolveDescrType(item.entryRetTy, sc, item.loc);
+        }
+        bool memberEntryVar = false;
+        if (item.isEntry && !item.entryVariable && !item.ty.dims.empty())
+          item.entryVariable = true; // IBM: ENTRY bounds imply VARIABLE
         if (item.entryVariable) {
-          // ENTRY ... VARIABLE (IBM Enterprise PL/I extension, ADR-171): an
-          // assignable procedure value. Storage holds a function pointer; the
-          // parameter descriptor and result type live on the symbol. Only the
-          // scalar, non-EXTERNAL, no-INITIAL form is served in this slice.
-          if (!item.isEntry)
-            d_.error(item.loc, "VARIABLE is only valid on an ENTRY declaration (ADR-171)", "");
-          else if (item.level != 0 || !item.ty.dims.empty())
-            d_.error(
-                item.loc,
-                "an ENTRY variable must be a scalar, not an array or structure member (ADR-171)",
-                "");
-          else if (item.init || item.initCall || !item.initItems.empty() || item.valueInit)
-            d_.error(item.loc, "INITIAL/VALUE on an ENTRY variable is not implemented (ADR-171)",
-                     "");
-          else if (!item.definedBase.empty() || !item.basedBase.empty() || item.basedNoPtr ||
-                   !item.like.empty() || item.controlled || item.area || item.offset)
-            d_.error(item.loc,
-                     "DEFINED/BASED/LIKE/CONTROLLED/AREA/OFFSET on an ENTRY variable is not "
-                     "implemented (ADR-171)",
-                     "");
+          // ENTRY ... VARIABLE (ADR-171, extended per IBM 8928-8978): scalar,
+          // array, structure member, LIMITED, BASED, INITIAL and TYPE alias
+          // forms all denote an assignable procedure-pointer value.
+          const Type* aty = item.typeRef.empty() ? nullptr : lookupOrdinal(sc, item.typeRef);
+          if (!aty && !item.typeRef.empty())
+            aty = lookupAlias(sc, item.typeRef);
+          bool typeAliasEntry = aty && aty->isEntry();
+          if (!item.isEntry && !typeAliasEntry)
+            d_.error(item.loc, "VARIABLE is only valid on an ENTRY declaration", "(15)");
           else if (item.external)
             d_.error(item.loc, "an EXTERNAL ENTRY variable is not implemented (ADR-171)", "");
-          else if (item.entryIsFunction && (item.entryRetTy.isStruct() || item.entryRetTy.isChar()))
+          else if (!typeAliasEntry && item.entryIsFunction &&
+                   (item.entryRetTy.isStruct() || item.entryRetTy.isChar()))
             d_.error(item.loc,
-                     "an ENTRY variable returning a STRUCTURE or CHARACTER is not implemented "
-                     "(ADR-171)",
-                     "");
+                     "an ENTRY variable returning a STRUCTURE or CHARACTER is not supported",
+                     "(38)");
           else if (!item.abnormalLabel.empty())
             d_.error(item.loc, "ABNORMAL on an ENTRY variable is not implemented (ADR-171)", "");
           else {
-            Symbol* sym = declare(sc, item.name, Type::entryTy(), item.loc, Symbol::Var, isStatic);
+            Type et = typeAliasEntry
+                          ? *aty
+                          : Type::entryTy(item.entryParams, item.entryIsFunction, item.entryRetTy);
+            if (!typeAliasEntry)
+              et.entryParams = item.entryParams;
+            if (!item.ty.dims.empty())
+              et.dims = item.ty.dims;
+            et.limitedEntry = et.limitedEntry || item.limited || item.ty.limitedEntry;
+            item.ty = et;
+            if (item.level > 0) {
+              // Structure-member ENTRY (IBM 8978): part of the group tree.
+              memberEntryVar = true;
+            } else {
+              Symbol* sym = declare(sc, item.name, et, item.loc, Symbol::Var, isStatic);
+              sym->owner = p;
+              sym->isEntryVar = true;
+              sym->entryParams = et.entryParams;
+              sym->entryIsFunction = et.entryIsFunction;
+              if (et.entryRetTy)
+                sym->entryRetTy = *et.entryRetTy;
+              sym->entryByValue = item.entryByValue;
+              sym->entryUses = item.uses;
+              sym->entrySets = item.sets;
+              sym->reducible = item.reducible;
+              sym->limitedEntry = et.limitedEntry;
+              if (item.init) {
+                if (item.init->kind == Expr::IntLit)
+                  d_.error(item.init->loc,
+                           "INITIAL on an ENTRY variable requires an ENTRY value", "(26)");
+                sym->initExpr = item.init.get();
+              }
+              if (!isStatic)
+                p->localSyms.push_back(sym);
+              item.sym = sym;
+            }
+          }
+          if (!memberEntryVar)
+            continue;
+        }
+        if (item.isEntry && !item.entryVariable) {
+          if (p && item.level == 0 && isProcParamName(p, item.name)) {
+            // ENTRY declaration of a procedure parameter: the parameter is an
+            // entry value passed by reference, not an external entry of this
+            // module (IBM 8796, 8978).
+            Type et = Type::entryTy(item.entryParams, item.entryIsFunction, item.entryRetTy);
+            et.limitedEntry = item.limited || item.ty.limitedEntry;
+            Symbol* sym = declare(sc, item.name, et, item.loc, Symbol::Param, false);
             sym->owner = p;
             sym->isEntryVar = true;
-            sym->entryParams = item.entryParams;
+            sym->entryParams = et.entryParams;
             sym->entryIsFunction = item.entryIsFunction;
-            sym->entryRetTy = item.entryRetTy;
+            if (et.entryRetTy)
+              sym->entryRetTy = *et.entryRetTy;
             sym->entryByValue = item.entryByValue;
-            sym->entryUses = item.uses;
-            sym->entrySets = item.sets;
-            sym->reducible = item.reducible;
-            if (!isStatic)
-              p->localSyms.push_back(sym);
+            sym->limitedEntry = et.limitedEntry;
             item.sym = sym;
+            continue;
           }
-          continue;
-        }
-        if (item.isEntry) {
           if (!item.ty.dims.empty())
             d_.error(item.loc, "an array of ENTRY values is not implemented in this stage", "(12)");
           if (item.valueInit)
@@ -2056,6 +2226,9 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
             dm.lb = items[c]->dynLbBounds.empty() ? nullptr : items[c]->dynLbBounds[0].get();
             dynMs.push_back(std::move(dm));
           }
+          if (items[c]->handleAttr)
+            ct.handleId =
+                (int)((fnv1a(items[c]->handleRef.data(), items[c]->handleRef.size()) & 0x3FFFFFFFu) + 1);
           ms.push_back({items[c]->name, ct});
           ++fi;
         }
@@ -2101,10 +2274,21 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
             item.ty = t;
           }
         }
+        if (item.handleAttr) {
+          if (!lookupAlias(sc, item.handleRef))
+            d_.error(item.loc,
+                     "HANDLE target '" + item.handleRef + "' is not a defined structure type",
+                     "(15)");
+          item.ty.handleId =
+              (int)((fnv1a(item.handleRef.data(), item.handleRef.size()) & 0x3FFFFFFFu) + 1);
+        }
         item.dynMembers = std::move(dynMs);
         if (s->kind == Stmt::DefineStructure) {
-          // DEFINE STRUCTURE (extension, ADR-405): the level-1 item names a
-          // typed structure; register it as an alias to the built struct type.
+          // DEFINE STRUCTURE (extension, ADR-405): typed structures are strong
+          // types — two separately defined structures never share identity,
+          // while aliases of one keep its strongId (IBM 10654-10656).
+          unsigned h = (unsigned)(fnv1a(item.name.data(), item.name.size()) & 0x3FFFFFFFu);
+          item.ty.strongId = (int)h + 1;
           defineAlias(sc, item.name, item.ty, item.loc);
           continue;
         }
@@ -2133,6 +2317,10 @@ void Sema::collectDecls(std::vector<StmtP>& body, Scope* sc, Proc* p, bool isSta
         bool staticItem = item.sawStatic && !item.areaStar;
         item.sym = declare(sc, item.name, item.ty, item.loc, Symbol::Var, staticItem);
         item.sym->owner = p; // which procedure's frame holds this variable
+        item.sym->paramByVal = item.paramByVal;
+        item.sym->paramByAddr = item.paramByAddr;
+        item.sym->paramDir = item.paramDir;
+        item.sym->limitedEntry = item.limited;
         // STATIC on invalid targets (rule 23)
         if (item.sawStatic) {
           if (!item.basedBase.empty()) {
@@ -3260,7 +3448,18 @@ bool Sema::checkAssignable(const Type& dst, const Type& src, SourceLoc loc, cons
     }
     return true;
   }
+  if (dst.handleId || src.handleId) {
+    if (dst.handleId && dst.handleId == src.handleId)
+      return true;
+    d_.error(loc, std::string(what) + ": HANDLE assignment requires matching handle types", "(15)");
+    return false;
+  }
   if (dst.isStruct() || src.isStruct()) {
+    if (dst.isStruct() && src.isStruct() && (dst.strongId || src.strongId) &&
+        dst.strongId != src.strongId) {
+      d_.error(loc, std::string(what) + ": strong structure types do not match", "(127)");
+      return false;
+    }
     // Whole-structure assignment (rule 127): a copy between two structures of
     // identical shape (same members, recursively). Anything else — a shape
     // mismatch, or mixing a structure with a non-structure — is diagnosed.
@@ -3632,8 +3831,9 @@ void Sema::checkOnUnit(Stmt* on, Proc* p) {
     if (!e)
       return;
     if ((e->kind == Expr::VarRef || e->kind == Expr::Subscript) && e->sym &&
-        e->sym->kind != Symbol::ProcName && e->sym->owner) {
-      noteCap(e->sym, e->kind == Expr::VarRef && e->path.empty() && !e->locPtr, e->loc);
+        e->sym->kind != Symbol::ProcName && e->sym->owner && !e->locPtr &&
+        !e->sym->isBased()) {
+      noteCap(e->sym, e->kind == Expr::VarRef && e->path.empty(), e->loc);
     }
     // A locator may itself be a general reference (rule 124):
     // its automatics reach the establishing frame too.
@@ -3739,6 +3939,16 @@ void Sema::checkOnUnit(Stmt* on, Proc* p) {
       checkExpr(it.get());
     for (auto& a : s->args)
       checkExpr(a.get());
+    for (auto& b : s->allocBase)
+      checkExpr(b.get());
+    for (auto& b : s->allocSet)
+      checkExpr(b.get());
+    for (auto& b : s->allocArea)
+      checkExpr(b.get());
+    for (auto& b : s->freeBase)
+      checkExpr(b.get());
+    for (auto& b : s->freeArea)
+      checkExpr(b.get());
     if (s->thenS)
       check(s->thenS.get());
     if (s->elseS)
@@ -3879,11 +4089,37 @@ int Sema::resolveCondKey(Stmt* s, Scope* sc) {
     return Stmt::kOverflowCondKey;
   if (s->condName == "FIXEDOVERFLOW")
     return Stmt::kFixedoverflowCondKey;
+  if (s->condName == "STRINGSIZE" || s->condName == "STRZ")
+    return Stmt::kStringSizeCondKey;
+  if (s->condName == "STORAGE")
+    return Stmt::kStorageCondKey;
+  if (s->condName == "CONFORMANCE")
+    return Stmt::kConformanceCondKey;
+  if (s->condName == "ANYCONDITION")
+    return Stmt::kAnyConditionCondKey;
+  if (s->condName == "ATTENTION")
+    return Stmt::kAttentionCondKey;
+  if (s->condName == "RECORD" || s->condName == "KEY" || s->condName == "NAME") {
+    int base = s->condName == "RECORD"   ? Stmt::kRecordBaseCondKey
+               : s->condName == "KEY"    ? Stmt::kKeyBaseCondKey
+                                         : Stmt::kNameBaseCondKey;
+    if (s->fileIdent.empty())
+      return base;
+    Symbol* f = lookup(sc, s->fileIdent);
+    if (!f || !f->fileAttr) {
+      d_.error(s->loc, "'" + s->fileIdent + "' is not a FILE variable", "(97)");
+      return base;
+    }
+    s->fileSym = f;
+    return base - f->fileSlot;
+  }
   // Programmer-named conditions: deterministic hash ensures every
   // compilation unit assigns the same key to the same name, enabling
   // cross-object signal dispatch.
   // Diagnose if the name collides with a non-condition entity.
   if (Symbol* sym = lookup(sc, s->condName)) {
+    if (sym->isCond && sym->hasCondKey)
+      return (int)sym->condKey;
     if (!sym->isCond) {
       if (sym->kind == Symbol::ProcName)
         d_.error(s->loc, "'" + s->condName + "' is a procedure, not a condition name", "(99)");
@@ -4466,6 +4702,9 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
   case Stmt::Null:
     break;
   case Stmt::Declare:
+    for (auto& item : s->decls)
+      if (item.sym && item.sym->ty.isEntry() && item.sym->initExpr)
+        typeExpr(item.sym->initExpr, sc, p);
     break; // handled in collectDecls
   case Stmt::DefineAlias:
     break; // handled in collectDecls
@@ -4714,8 +4953,13 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
     // ONSOURCE pseudo-variable (TR 123, ADR-210): onsource = key sets the source
     // condition key of the currently-handled SIGNAL.
     if (s->target->kind == Expr::VarRef && s->target->name == "ONSOURCE") {
-      if (!s->value->ty.isVoid())
+      if (!s->value->ty.isVoid() && !s->value->ty.isChar())
         checkAssignable(Type::fixedBin(15, 0), s->value->ty, s->loc, "assignment");
+      break;
+    }
+    if (s->target->kind == Expr::VarRef && s->target->name == "ONCHAR") {
+      if (!s->value->ty.isVoid() && !s->value->ty.isChar())
+        d_.error(s->value->loc, "ONCHAR assignment requires a CHARACTER value", "(86)");
       break;
     }
     // UNSPEC pseudo-variable (rule (123), ADR-196): UNSPEC(var) = bits copies the
@@ -5010,6 +5254,22 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
     break;
   }
   case Stmt::CallS: {
+    if (s->callTarget) {
+      typeExpr(s->callTarget.get(), sc, p);
+      const Type ct = s->callTarget->ty;
+      if (!ct.isEntry()) {
+        d_.error(s->loc, "indirect CALL target is not an ENTRY value", "(78)");
+        break;
+      }
+      for (auto& a : s->args)
+        typeExpr(a.get(), sc, p);
+      if (s->args.size() != ct.entryParams.size()) {
+        d_.error(s->loc, "indirect CALL argument count does not match ENTRY descriptor", "(78)");
+      } else {
+        checkParamTypes(ct.entryParams, s->args, s->loc);
+      }
+      break;
+    }
     Symbol* sym = lookup(sc, s->name);
     // A procedure name, an external ENTRY, or an entry variable (IBM
     // extension, ADR-171) is a valid CALL target.
@@ -5078,6 +5338,7 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
         if (a->kind == Expr::Star)
           d_.error(a->loc, "'*' arguments to an external entry are not implemented (ADR-119)", "");
       checkByValueArgs(sym, s->args);
+      checkParamTypes(sym->entryParams, s->args, s->loc);
     }
     // Task options (rule (79), QR2.8): any option makes the CALL asynchronous.
     // TASK takes a TASK variable (or nothing), EVENT an EVENT variable,
@@ -5457,7 +5718,8 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
     for (size_t i = 0; i < s->allocBase.size(); ++i) {
       typeExpr(s->allocBase[i].get(), sc, p);
       Symbol* bsym = s->allocBase[i]->sym;
-      if (!bsym || (!bsym->isBased() && !bsym->controlled)) {
+      if (!bsym || (!bsym->isBased() && !bsym->controlled &&
+                    !(i < s->allocSet.size() && s->allocSet[i]))) {
         d_.error(s->allocBase[i]->loc,
                  "'" + s->allocBase[i]->name +
                      "' is not a BASED variable; ALLOCATE requires based storage",
@@ -5766,7 +6028,7 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
                    "(90)");
         continue;
       }
-      if (!bsym || !bsym->isBased())
+      if (!bsym || (!bsym->isBased() && !bsym->controlled && !f->locPtr))
         d_.error(f->loc, "'" + f->name + "' is not a BASED variable; FREE requires based storage",
                  "(90)");
       if (f->locPtr &&
@@ -5902,6 +6164,30 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
         s->name.clear();
         break;
       }
+      // IBM (77)/(91): an ON-unit may GO TO a label in an enclosing procedure.
+      bool inEnclosing = false;
+      for (Proc* ap = p ? p->parent : nullptr; ap && !inEnclosing; ap = ap->parent) {
+        auto scanTree = [&](auto& self, const StmtP& st) -> bool {
+          if (!st)
+            return false;
+          for (const auto& l : st->labels)
+            if (l == s->name)
+              return true;
+          if (self(self, st->thenS) || self(self, st->elseS) || self(self, st->unit))
+            return true;
+          for (const auto& ch : st->body)
+            if (self(self, ch))
+              return true;
+          return false;
+        };
+        for (const auto& st : ap->body)
+          if (scanTree(scanTree, st)) { inEnclosing = true; break; }
+      }
+      if (inEnclosing && inUnit_ > 0) {
+        s->nonLocalGoto = true;
+        s->gotoLabelId = 1;
+        break;
+      }
       d_.error(s->loc, "'" + s->name + "' is not a label in this procedure", "(77)");
       break;
     } else {
@@ -5922,10 +6208,12 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
     // needs typing plus the establishing-frame checks.
     s->condKey = isFileCondName(s->condName) ? resolveFileCondKey(s, sc) : resolveCondKey(s, sc);
     if (!s->isSystem && s->unit) {
+      unitCondKeys_.push_back(s->condKey);
       ++inUnit_;
       checkStmt(s->unit.get(), sc, p);
       checkOnUnit(s, p);
       --inUnit_;
+      unitCondKeys_.pop_back();
     }
     break;
   case Stmt::Revert:
@@ -5933,6 +6221,16 @@ Stmt* Sema::checkStmtOne(Stmt* s, Scope* sc, Proc* p) {
     s->condKey = isFileCondName(s->condName) ? resolveFileCondKey(s, sc) : resolveCondKey(s, sc);
     break;
   case Stmt::Signal:
+    if (s->resignal) {
+      if (unitCondKeys_.empty()) {
+        d_.error(s->loc, "RESIGNAL is only valid inside an ON-unit", "(91)");
+      } else {
+        s->condKey = unitCondKeys_.back();
+        if (s->oncodeExpr)
+          typeExpr(s->oncodeExpr.get(), sc, p);
+      }
+      break;
+    }
     // Rule (97): the file conditions are raised by the runtime, never by SIGNAL.
     if (s->condName == "ENDFILE") {
       d_.error(s->loc, "SIGNAL ENDFILE is not allowed; the condition is raised by READ", "(93)");
@@ -6721,6 +7019,10 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
   case Expr::VarRef: {
     // ONSOURCE pseudo-variable (TR 123, ADR-210): bare ONSOURCE has a type so
     // it can be assigned to; the IRGen emits pli_set_on_source calls.
+    if (e->name == "ONCHAR") {
+      e->ty = Type::chr(1);
+      break;
+    }
     if (e->name == "ONSOURCE") {
       e->ty = Type::fixedBin(15, 0);
       break;
@@ -6747,15 +7049,14 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
     // A locator-qualified reference P -> X (rule 124): P is a POINTER or an
     // OFFSET, X a based variable whose storage is addressed through P. The
     // member path below then resolves X.A against the based structure type.
-    if (e->locPtr) {
-      typeExpr(e->locPtr.get(), sc, p);
-      if ((!e->locPtr->ty.isPointer() && !e->locPtr->ty.isOffset()) || e->locPtr->ty.isArray())
-        d_.error(e->locPtr->loc, "the locator of '->' must be a POINTER or OFFSET value", "(124)");
-      if (!sym->isBased())
-        d_.error(e->loc,
-                 "'" + e->name + "' is not a BASED variable; '->' requires a based reference",
-                 "(124)");
-    }
+  if (e->locPtr) {
+    typeExpr(e->locPtr.get(), sc, p);
+    if ((!e->locPtr->ty.isPointer() && !e->locPtr->ty.isOffset()) || e->locPtr->ty.isArray())
+      d_.error(e->locPtr->loc, "the locator of '->' must be a POINTER or OFFSET value", "(124)");
+    // A locator-qualified reference addresses storage through the locator even
+    // when the named variable is not declared BASED (ADR-420): the variable
+    // supplies the storage type, the locator supplies the address.
+  }
     // Bare BASED (rule 25) declares no locator, so every reference must carry
     // an explicit locator qualifier (rule (124)); the named operand of an
     // ALLOCATE item is the one context that may omit it.
@@ -7153,6 +7454,7 @@ void Sema::typeExpr(Expr* e, Scope* sc, Proc* p) {
         if (a->kind == Expr::Star)
           d_.error(a->loc, "'*' arguments to an external entry are not implemented (ADR-119)", "");
       checkByValueArgs(sym, e->args);
+      checkParamTypes(sym->entryParams, e->args, e->loc);
     }
     e->ty =
         en ? (en->entryIsFunction ? en->entryRetTy : Type::voidTy())
@@ -7714,7 +8016,112 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
   // 208) is never a value; diagnose it once instead of cascading per-builtin
   // arity/type errors.
   const bool isEnquiry = e->name == "NULL" || e->name == "DECLARESIZE" || e->name == "EPSILON" ||
-                         e->name == "MAXVAL" || e->name == "MINVAL";
+                         e->name == "MAXVAL" || e->name == "MINVAL" ||
+                         e->name == "SIZE" || e->name == "STG" || e->name == "STORAGE";
+  if (e->name == "SIZE" || e->name == "STG" || e->name == "STORAGE") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, e->name + " takes one argument", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::fixedBin(31, 0);
+    if (e->args[0]->kind == Expr::TypeTag) {
+      Expr* a = e->args[0].get();
+      long long bytes = -1;
+      if (a->sym)
+        bytes = typeStorageBytes(a->sym->ty);
+      if (bytes < 0) {
+        Scope* sc = p ? scopeFor(p) : rootScope_;
+        auto words = splitDesignator(a->sval);
+        if (words.size() == 1) {
+          const Type* t = lookupOrdinal(sc, words[0]);
+          if (!t)
+            t = lookupAlias(sc, words[0]);
+          if (t)
+            bytes = typeStorageBytes(*t);
+          else if (Symbol* vs = lookup(sc, words[0]))
+            bytes = typeStorageBytes(vs->ty);
+        }
+      }
+      if (bytes < 0) {
+        d_.error(a->loc, e->name + " designator does not name a known type or variable", "(123)");
+        e->ty = Type::voidTy();
+        return true;
+      }
+      e->ival = bytes;
+      e->args.clear();
+    }
+    return true;
+  }
+  if (e->name == "NULLENTRY") {
+    e->ty = Type::entryTy();
+    e->ty.limitedEntry = true;
+    return true;
+  }
+  if (e->name == "POINTERVALUE" || e->name == "HANDLE") {
+    if (e->args.size() != 1) {
+      d_.error(e->loc, e->name + " takes one argument", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::ptr();
+    return true;
+  }
+  if (e->name == "ENTRYADDR") {
+    if (e->args.size() != 1 || !e->args[0]->ty.isEntry()) {
+      d_.error(e->loc, "ENTRYADDR takes one ENTRY argument", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::ptr();
+    return true;
+  }
+  if (e->name == "ONPROC" || e->name == "ONPROCEDURE" || e->name == "ONLOC") {
+    if (!e->args.empty()) {
+      d_.error(e->loc, e->name + " takes no arguments", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::chr(64);
+    return true;
+  }
+  if (e->name == "ONCONDCOND") {
+    if (!e->args.empty()) {
+      d_.error(e->loc, e->name + " takes no arguments", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::chr(64);
+    return true;
+  }
+  if (e->name == "ONOFFSET") {
+    if (!e->args.empty()) {
+      d_.error(e->loc, e->name + " takes no arguments", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::fixedBin(31, 0);
+    return true;
+  }
+  if (e->name == "ONCHAR") {
+    if (!e->args.empty()) {
+      d_.error(e->loc, "ONCHAR takes no arguments", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::chr(1);
+    return true;
+  }
+  if (e->name == "ONCONDID" || e->name == "ONLINE" || e->name == "ONSUBSCRIPT" ||
+      e->name == "ONLBOUND" || e->name == "ONHBOUND") {
+    if (!e->args.empty()) {
+      d_.error(e->loc, e->name + " takes no arguments", "(123)");
+      e->ty = Type::voidTy();
+      return true;
+    }
+    e->ty = Type::fixedBin(31, 0);
+    return true;
+  }
   if (!isEnquiry) {
     for (const auto& a : e->args)
       if (a->kind == Expr::TypeTag) {
@@ -8766,7 +9173,9 @@ bool Sema::typeBuiltin(Expr* e, Proc* p) {
     }
     // FLOAT is read as FLOAT DECIMAL, matching the ADR-343 source table;
     // Type does not retain the FLOAT base, so FLOAT BINARY stays a B11 tail.
-    const bool dec = a.k == TK::FixedDec || a.k == TK::Float;
+    // A CHARACTER source is decimal too: its digits are decimal, so p counts
+    // decimal digits (e.g. FIXED('1234', 9) holds 1234, IBM 446).
+    const bool dec = a.k == TK::FixedDec || a.k == TK::Float || a.isChar();
     const int maxP = dec ? 31 : 127;
     if (p < 1 || p > maxP) {
       d_.error(e->args[1]->loc, "FIXED precision must be between 1 and " + std::to_string(maxP),

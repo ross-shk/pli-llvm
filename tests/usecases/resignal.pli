@@ -1,0 +1,19 @@
+ /* Regression test for compiler condition and entry semantics. */
+ ut_resignal: procedure options(main);
+  dcl hit fixed bin(31) initial(0);
+
+   on error go to outer_hit;
+   begin;
+     on error resignal;
+     signal error;
+   end;
+
+   go to fin;
+
+ outer_hit:
+   hit = 1;
+
+ fin:
+   if hit = 1 then
+    put skip list('PASS resignal');
+ end;

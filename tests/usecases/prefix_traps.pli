@@ -1,0 +1,30 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_prefix_traps: procedure options(main);
+  dcl a(3) fixed bin(31) initial(1, 2, 3);
+  dcl i fixed bin(31) initial(10);
+  dcl x fixed bin(15) initial(30000);
+  dcl y fixed bin(15) initial(0);
+  dcl caught fixed bin(31) initial(0);
+  on subscriptrange begin;
+   on subscriptrange system;
+   caught = 1;
+   go to sub_done;
+  end;
+  (subscriptrange): i = a(i);
+  put skip list('bad: oob did not trap');
+  return;
+ sub_done:
+  if caught ^= 1 then
+   return;
+  on size begin;
+   on size system;
+   caught = 2;
+   go to size_done;
+  end;
+  (size): y = x * 10;
+  put skip list('bad: size did not trap');
+  return;
+ size_done:
+  if caught = 2 then
+   put skip list('PASS prefix traps');
+ end ut_prefix_traps;

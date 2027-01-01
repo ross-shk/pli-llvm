@@ -260,7 +260,7 @@ private:
   Val applyOverflow(Val r);                                  // OVERFLOW (ADR-333)
   // IBM's normal-return rule for OVERFLOW: raise ERROR through the runtime ON
   // stack, or take ERROR's system action when no unit is established.
-  void emitErrorRaise();
+  void emitErrorRaise(const std::string& msg = "", long long code = 1000);
 
   // --- statements & expressions --------------------------------------
   void emitStmt(HStmt* s);
@@ -523,6 +523,8 @@ private:
   // consulted by declareProc, emitPlainProc, and every call site.
   void computeWholeProgramFacts(const HProgram& prog);
   bool isByValueParam(Symbol* s) const {
+    if (s && s->paramByVal)
+      return true;
     auto it = byValParam_.find(s);
     return it != byValParam_.end() && it->second;
   }
@@ -1019,6 +1021,14 @@ private:
   // character (diagnosed in sema in this slice).
   llvm::CallInst* emitEntryCall(Symbol* sym, std::vector<HExprP>& args, SourceLoc loc,
                                 llvm::Value** sretPtr);
+  // Descriptor-based overload for indirect CALL through a member or subscripted
+  // entry value (IBM 8931/8978): signature comes from the entry Type, callee fp.
+  llvm::FunctionType* entryFnType(const std::vector<Type>& params, bool isFunc,
+                                  const Type& retTy, bool entryByVal);
+  llvm::CallInst* emitEntryCall(const std::vector<Type>& params, bool isFunc,
+                                const Type& retTy, bool entryByVal,
+                                llvm::Value* fp, std::vector<HExprP>& args,
+                                SourceLoc loc, llvm::Value** sretPtr);
   // Implicit ALLOCATE for CONTROLLED variables (IBM Enterprise PL/I): push a
   // generation sized to the compile-time descriptor if none exists yet. Skips
   // CHAR(*) entirely — those require an explicit ALLOCATE with a known size.
@@ -1130,9 +1140,14 @@ private:
     bool noUnder = false;
     bool noOver = false;
     bool noFOver = false;
+    // Explicitly enabled in this scope by a (SIZE)/(SUBRG)/... or CHECK(...)
+    // prefix: overrides the -O2/-O3 default elision, while (NOSIZE) etc win.
+    bool onSize = false, onSub = false, onZdiv = false, onConv = false;
+    bool onUnder = false, onOver = false, onFOver = false;
     // STRINGRANGE is opt-in (ADR-297): 0 disabled/inherited, 1 enabled,
     // -1 explicitly disabled in this scope.
     int strRange = 0;
+    int strz = 0; // STRINGSIZE: same tri-state convention
   };
   std::vector<CheckState> checkStack_;
   // Global --no-size-checks (ADR-111) disables every SIZE trap, including
@@ -1142,16 +1157,47 @@ private:
   bool noZdivChecks_ = false;
   bool noConvChecks_ = false;
   bool sizeChecks() const {
-    return !noSizeChecks_ && (checkStack_.empty() || !checkStack_.back().noSize);
+    if (!checkStack_.empty()) {
+      const auto& c = checkStack_.back();
+      if (c.noSize)
+        return false;
+      if (c.onSize)
+        return true;
+    }
+    return !noSizeChecks_;
   }
   bool subChecks() const {
-    return !noSubChecks_ && (checkStack_.empty() || !checkStack_.back().noSub);
+    if (!checkStack_.empty()) {
+      const auto& c = checkStack_.back();
+      if (c.noSub)
+        return false;
+      if (c.onSub)
+        return true;
+    }
+    return !noSubChecks_;
   }
   bool zdivChecks() const {
-    return !noZdivChecks_ && (checkStack_.empty() || !checkStack_.back().noZdiv);
+    if (!checkStack_.empty()) {
+      const auto& c = checkStack_.back();
+      if (c.noZdiv)
+        return false;
+      if (c.onZdiv)
+        return true;
+    }
+    return !noZdivChecks_;
   }
   bool convChecks() const {
-    return !noConvChecks_ && (checkStack_.empty() || !checkStack_.back().noConv);
+    if (!checkStack_.empty()) {
+      const auto& c = checkStack_.back();
+      if (c.noConv)
+        return false;
+      if (c.onConv)
+        return true;
+    }
+    return !noConvChecks_;
+  }
+  bool strzChecks() const {
+    return !checkStack_.empty() && checkStack_.back().strz == 1;
   }
   // UNDERFLOW (rule 94; ADR-326) rides the arithmetic-trap switch: -O2 and
   // --no-size-checks mean "this program never overflows or underflows".
@@ -1162,10 +1208,22 @@ private:
   // arithmetic-trap switch: -O2 and --no-size-checks mean "this program never
   // overflows".
   bool overflowChecks() const {
-    return !noSizeChecks_ && (checkStack_.empty() || !checkStack_.back().noOver);
+    if (!checkStack_.empty()) {
+      if (checkStack_.back().noOver)
+        return false;
+      if (checkStack_.back().onOver)
+        return true;
+    }
+    return !noSizeChecks_;
   }
   bool fixedOverflowChecks() const {
-    return !noSizeChecks_ && (checkStack_.empty() || !checkStack_.back().noFOver);
+    if (!checkStack_.empty()) {
+      if (checkStack_.back().noFOver)
+        return false;
+      if (checkStack_.back().onFOver)
+        return true;
+    }
+    return !noSizeChecks_;
   }
   bool strRangeChecks() const { return !checkStack_.empty() && checkStack_.back().strRange == 1; }
   // P6.1: true when internal procedures should be marked AlwaysInline
@@ -1209,6 +1267,18 @@ private:
   // GO TO (label-variable) statement. Used to create the indirect-goto escape
   // block in procedures that need it.
   bool hasHandlerIndirectGoto_ = false;
+  // Module-wide escape facts (Ut condition semantics): set before procedure
+  // emission so callers can propagate escapes raised in outer ON units.
+  bool moduleHasEscapes_ = false;
+  bool escapeCapable() const {
+    return curProc_ && (curProc_->isFunction || hasHandlerGoto_ || hasHandlerLeave_ ||
+                        hasHandlerIterate_ || hasHandlerIndirectGoto_ || moduleHasEscapes_);
+  }
+  bool hasCrossProcGoto_ = false;
+  static bool hasNonLocalGotoStmt(HStmt* s);
+  // Cross-procedure non-local GO TO escape block (escape code 6): branches to
+  // a matching label block in curFn_ or returns from curFn_ keeping code 6.
+  void emitNonLocalGotoBlock();
   // Scan the procedure body for ON-units that contain a GO TO statement.
   static bool hasHandlerGotoStmt(HStmt* s);
   // Scan the procedure body for ON-units that contain an indirect GO TO
@@ -1231,6 +1301,39 @@ private:
   llvm::GlobalVariable* escapeRetSizeGlobal();  // @onEscapeRetSize (i64)
   llvm::GlobalVariable* escapeLabelIdxGlobal(); // @onEscapeLabelIdx (i32)
   llvm::GlobalVariable* escapeLabelAddrGlobal(); // @onEscapeLabelAddr (i64): runtime label address for indirect goto
+  // CF-14 cross-procedure non-local GO TO: the escape destination's owner
+  // procedure id (@onEscapeOwner) and a globally-unique label id
+  // (@onEscapeLabelId). Only the owner procedure consumes code 6; every other
+  // frame propagates it by returning (keeping the globals).
+  llvm::GlobalVariable* escapeOwnerGlobal();   // @onEscapeOwner (i64): owner proc id, 0 = none
+  llvm::GlobalVariable* escapeLabelIdGlobal(); // @onEscapeLabelId (i64): globally-unique label id
+  // Globally-unique ids so a cross-procedure escape can name its destination
+  // across frame boundaries (CF-14). A proc id per HProc; a label id per
+  // (proc, name) allocated when its label blocks are snapshotted.
+  std::map<HProc*, int64_t> procId_;
+  int64_t nextProcId_ = 1;
+  std::map<HProc*, std::map<std::string, int64_t>> labelId_;
+  int64_t nextLabelId_ = 1;
+  // Reverse per-owner lookup for consuming a code-6 escape: label id -> block.
+  std::map<HProc*, std::map<int64_t, llvm::BasicBlock*>> labelBlockById_;
+  // Consume-or-propagate a cross-procedure escape at a call site or trap site
+  // inside curFn_ (curProc_). Branches to the target label when curProc_ owns
+  // the escape; otherwise restores the on depth and returns (keeping code 6).
+  void consumeCrossProcEscape(llvm::BasicBlock* resumeBB);
+  // CF-14 pre-pass: assign each procedure a unique id, each labelled statement
+  // a globally-unique label id, and detect cross-procedure non-local GO TOs so
+  // call sites emit escape checks. Runs once before procedure emission.
+  void assignCrossProcIds(HProgram& prog);
+  // CF-14: after a synchronous CALL returns inside curFn_, check whether a
+  // cross-procedure escape is pending; if so, consume it (owner) or propagate
+  // it (non-owner returns). The continuation block becomes the fall-through so
+  // the statement after the CALL emits there. No-op when the module has no
+  // cross-procedure GO TO.
+  void maybeEmitCallEscapeCheck();
+  // CF-10b: materialise the current procedure's name as a (CSTR, length) pair
+  // on the builder, used as the raiser name threaded into a trap dispatch so
+  // ONPROC/ONLOC report the raising procedure inside a handler.
+  void emitRaiserName(llvm::Value*& ptr, llvm::Value*& len);
   // Emit escape code inside a handler unit: RETURN(value) stores the converted
   // value in the escape globals and returns void from the handler.
   void emitEscapeReturn(Val v);

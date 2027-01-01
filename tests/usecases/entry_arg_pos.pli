@@ -1,0 +1,14 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_entry_arg_pos: procedure options(main);
+  dcl cb entry(pointer) variable;
+  dcl p pointer;
+  cb = take_e;
+  call pass_e(cb);
+  put skip list('PASS entry arg pos');
+ pass_e: procedure(e);
+  dcl e entry(pointer);
+ end pass_e;
+ take_e: procedure(q);
+  dcl q pointer;
+ end take_e;
+ end ut_entry_arg_pos;

@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
+#include <functional>
 
 // Bounded non-negative integer literal for precisions, scales, lengths and
 // levels (static-analysis P2): atoi() is undefined on overflow, so parse
@@ -234,7 +235,8 @@ static int precOf(Tok op) {
 // The five enquiry built-ins (Phase F, ADR-206/207/208) are the only calls
 // whose argument list may hold a ': ... :' designator.
 static bool isEnquiryName(const std::string& w) {
-  return w == "NULL" || w == "DECLARESIZE" || w == "EPSILON" || w == "MAXVAL" || w == "MINVAL";
+  return w == "NULL" || w == "DECLARESIZE" || w == "EPSILON" || w == "MAXVAL" || w == "MINVAL" ||
+         w == "SIZE" || w == "STG" || w == "STORAGE";
 }
 
 bool Parser::expect(Tok k, const char* rule) {
@@ -339,7 +341,28 @@ bool Parser::atStmtKeyword(const char* w) const {
 // program ::= procedure•••                                          rule (1)
 // ---------------------------------------------------------------------------
 std::unique_ptr<Program> Parser::parse() {
+  bool seenLanguage = false;
   while (!at(Tok::Eof)) {
+    // *PROCESS [options] ; directive (IBM ref. 15919-15925): allowed before
+    // the first language element at the start of a source file.
+    if (at(Tok::Star) && peek().isWord("PROCESS")) {
+      if (seenLanguage)
+        d_.error(cur().loc, "*PROCESS must precede the first language element", "(2)");
+      advance(); // *
+      advance(); // PROCESS
+      while (!at(Tok::Semi) && !at(Tok::Eof))
+        advance();
+      eat(Tok::Semi);
+      continue;
+    }
+    if (at(Tok::Percent) && peek().isWord("PROCESS")) {
+      advance();
+      advance();
+      while (!at(Tok::Semi) && !at(Tok::Eof))
+        advance();
+      eat(Tok::Semi);
+      continue;
+    }
     size_t before = i_;
     // DEFINE ALIAS at file scope (extension, ADR-114): `define:` with a
     // colon stays a procedure definition; without one it is an alias.
@@ -360,6 +383,7 @@ std::unique_ptr<Program> Parser::parse() {
     } else {
       parseExternalProcedure();
     }
+    seenLanguage = true;
     if (i_ == before) {
       d_.error(cur().loc, "expected an external procedure", "(1)");
       break;
@@ -386,11 +410,6 @@ StmtP Parser::parseDefineAlias() {
     resync();
     return nullptr;
   }
-  if (!item.typeRef.empty()) {
-    d_.error(item.loc, "aliases of aliases are not implemented in this stage (ADR-114)", "");
-    resync();
-    return nullptr;
-  }
   if (!item.ty.dims.empty() || !item.dynBounds.empty() || !item.dynLbBounds.empty()) {
     d_.error(item.loc, "array aliases are not implemented in this stage (ADR-114)", "");
     resync();
@@ -398,7 +417,7 @@ StmtP Parser::parseDefineAlias() {
   }
   if (item.level != 0 || item.init || item.initCall || !item.initItems.empty() || item.valueInit ||
       !item.like.empty() || !item.definedBase.empty() || !item.basedBase.empty() ||
-      item.basedNoPtr || item.isEntry || item.fileAttr || !item.entryParams.empty()) {
+      item.basedNoPtr || item.fileAttr) {
     d_.error(item.loc, "only scalar data attributes are implemented in DEFINE ALIAS (ADR-114)", "");
     resync();
     return nullptr;
@@ -408,6 +427,7 @@ StmtP Parser::parseDefineAlias() {
   st->loc = item.loc;
   st->name = item.name;
   st->aliasTy = item.ty;
+  st->aliasTypeRef = item.typeRef;
   if (!eat(Tok::Semi)) {
     d_.error(cur().loc, "expected ';' after the DEFINE ALIAS statement (ADR-114)", "");
     resync();
@@ -709,11 +729,15 @@ void Parser::parseExternalProcedure() {
   parseProcOptions(p);
   // Apply the procedure statement's condition prefix to its body.
   int outerStr = procStrRange_;
+  int outerStrz = procStrz_;
   if (pre->strRange != 0)
     procStrRange_ = pre->strRange;
+  if (pre->strz != 0)
+    procStrz_ = pre->strz;
   ProcCondGuard condGuard(procCond_, *pre);
   parseProcBody(p);
   procStrRange_ = outerStr;
+  procStrz_ = outerStrz;
 }
 
 void Parser::parseProcOptions(Proc* p) {
@@ -934,7 +958,7 @@ bool Parser::parseCondPrefixes(Stmt* st) {
     // Apply one state to one implemented check: 1 enables (and clears a
     // disable), -1 disables (and clears an enable); `which` -1 means ALL.
     auto setCond = [&](int which, int state) {
-      for (int c = (which < 0 ? 0 : which); c <= (which < 0 ? 7 : which); ++c) {
+      for (int c = (which < 0 ? 0 : which); c <= (which < 0 ? 8 : which); ++c) {
         switch (c) {
         case 0:
           st->noSize = state < 0;
@@ -963,9 +987,12 @@ bool Parser::parseCondPrefixes(Stmt* st) {
           st->noOver = state < 0;
           st->chkOver = state > 0;
           break;
-        default:
+        case 7:
           st->noFOver = state < 0;
           st->chkFOver = state > 0;
+          break;
+        default:
+          st->strz = state;
           break;
         }
       }
@@ -991,7 +1018,7 @@ bool Parser::parseCondPrefixes(Stmt* st) {
       int state = 0;
       if (w == "NOSIZE" || w == "NOSUBSCRIPTRANGE" || w == "NOSUBRG" || w == "NOZERODIVIDE" || w == "NOZDIV" || w == "NOCONVERSION" || w == "NOCONV" ||
           w == "NOSTRINGRANGE" || w == "NOSTRG" || w == "NOUNDERFLOW" || w == "NOUFL" || w == "NOOVERFLOW" || w == "NOOFL" ||
-          w == "NOFIXEDOVERFLOW" || w == "NOFOFL") {
+          w == "NOFIXEDOVERFLOW" || w == "NOFOFL" || w == "NOSTRINGSIZE" || w == "NOSTRZ") {
         w = w.substr(2);
         state = -1;
       }
@@ -1012,14 +1039,17 @@ bool Parser::parseCondPrefixes(Stmt* st) {
         which = 6;
       else if (w == "FIXEDOVERFLOW" || w == "FOFL")
         which = 7;
+      else if (w == "STRINGSIZE" || w == "STRZ")
+        which = 8;
       else if (w == "ALL")
         which = -1;
       else {
         allHandled = false;
         continue;
       }
-      // CHECK/NOCHECK turn a condition on/off; a plain prefix only disables
-      // (the checks are on by default), except STRINGRANGE, which it enables.
+      // CHECK/NOCHECK and a plain condition prefix explicitly enable the check
+      // for their scope (IBM ref. 22380-22391: a prefix overrides compiler
+      // defaults such as SIZE/SUBRG/STRZ being off at optimization).
       if (state == 0) {
         if (checkMode)
           state = 1;
@@ -1029,7 +1059,7 @@ bool Parser::parseCondPrefixes(Stmt* st) {
           allHandled = false;
           continue;
         } else
-          state = which == 5 ? 1 : 0;
+          state = 1;
       }
       if (checkMode || noCheckMode)
         named = true;
@@ -1071,6 +1101,7 @@ StmtP Parser::parseStatement(Proc* owner) {
   st->loc = cur().loc;
   // A PROCEDURE-level prefix covers every statement in its body.
   st->strRange = procStrRange_;
+  st->strz = procStrz_;
   st->noSize = procCond_[0] == 1;
   st->noSub = procCond_[1] == 1;
   st->noZdiv = procCond_[2] == 1;
@@ -1078,6 +1109,13 @@ StmtP Parser::parseStatement(Proc* owner) {
   st->noUnder = procCond_[4] == 1;
   st->noOver = procCond_[5] == 1;
   st->noFOver = procCond_[6] == 1;
+  st->chkSize = procCond_[0] == 2;
+  st->chkSub = procCond_[1] == 2;
+  st->chkZdiv = procCond_[2] == 2;
+  st->chkConv = procCond_[3] == 2;
+  st->chkUnder = procCond_[4] == 2;
+  st->chkOver = procCond_[5] == 2;
+  st->chkFOver = procCond_[6] == 2;
 
   // condition prefix list                                          rule (60)
   if (!parseCondPrefixes(st.get()))
@@ -1092,6 +1130,13 @@ StmtP Parser::parseStatement(Proc* owner) {
   } rangeGuard{procStrRange_, procStrRange_};
   if (st->strRange != 0)
     procStrRange_ = st->strRange;
+  struct StrzGuard {
+    int& state;
+    int saved;
+    ~StrzGuard() { state = saved; }
+  } strzGuard{procStrz_, procStrz_};
+  if (st->strz != 0)
+    procStrz_ = st->strz;
 
   // label prefixes                                    rules (64),(65)
   // A plain identifier labels the statement with a label constant; an element
@@ -1186,11 +1231,15 @@ StmtP Parser::parseStatement(Proc* owner) {
     // The prefixlist scopes the nested body the same way it scopes an
     // external procedure's body (rules (2),(60)).
     int outerStr = procStrRange_;
+    int outerStrz = procStrz_;
     if (st->strRange != 0)
       procStrRange_ = st->strRange;
+    if (st->strz != 0)
+      procStrz_ = st->strz;
     ProcCondGuard condGuard(procCond_, *st);
     parseProcBody(p);
     procStrRange_ = outerStr;
+    procStrz_ = outerStrz;
     return nullptr; // procedures are hoisted into Program::procs
   }
 
@@ -1261,6 +1310,7 @@ StmtP Parser::parseStatement(Proc* owner) {
       s->chkOver = st->chkOver;
       s->chkFOver = st->chkFOver;
       s->strRange = st->strRange;
+      s->strz = st->strz;
       s->labelElems = st->labelElems;
       return closeWithEndLabels(std::move(s));
     }
@@ -1285,6 +1335,7 @@ StmtP Parser::parseStatement(Proc* owner) {
     k->chkOver = st->chkOver;
     k->chkFOver = st->chkFOver;
     k->strRange = st->strRange;
+    k->strz = st->strz;
     return closeWithEndLabels(std::move(k));
   }
 
@@ -1307,6 +1358,7 @@ StmtP Parser::parseStatement(Proc* owner) {
     s->chkOver = st->chkOver;
     s->chkFOver = st->chkFOver;
     s->strRange = st->strRange;
+    s->strz = st->strz;
   }
   return s;
 }
@@ -1476,6 +1528,17 @@ StmtP Parser::keywordStatement(Proc* owner, const std::vector<std::string>& labe
     return parseSignal(); // rule (93)
   if (kw("REVERT"))
     return parseRevert(); // rule (92)
+  if (kw("RESIGNAL")) {
+    // RESIGNAL ; (IBM ref. 22635-22639): only valid inside an ON-unit (sema
+    // checks that and resolves the active condition key).
+    auto st = std::make_unique<Stmt>();
+    st->loc = cur().loc;
+    advance();
+    st->kind = Stmt::Signal;
+    st->resignal = true;
+    expect(Tok::Semi, "(91)");
+    return st;
+  }
   if (kw("ALLOCATE"))
     return parseAllocate();
   if (kw("FREE"))
@@ -1531,6 +1594,14 @@ static std::string canonCondition(const std::string& w) {
 }
 
 std::string Parser::parseCondition(std::string* fileArg) {
+  // User CONDITION( name ) names must not shadow built-in condition keywords.
+  auto isBuiltinCond = [](const std::string& n) {
+    return n == "ERROR" || n == "SIZE" || n == "SUBSCRIPTRANGE" || n == "ZERODIVIDE" ||
+           n == "CONVERSION" || n == "STRINGRANGE" || n == "FINISH" || n == "AREA" ||
+           n == "UNDERFLOW" || n == "OVERFLOW" || n == "FIXEDOVERFLOW" ||
+           n == "STRINGSIZE" || n == "STORAGE" || n == "CONFORMANCE" ||
+           n == "ANYCONDITION" || n == "ATTENTION";
+  };
   if (!at(Tok::Word)) {
     d_.error(cur().loc, "expected a condition", "(94)");
     return "";
@@ -1597,7 +1668,7 @@ std::string Parser::parseCondition(std::string* fileArg) {
     d_.error(l, "CHECK conditions are not implemented in this stage", "(95)");
     return "";
   }
-  if (w == "CONDITION") {
+  if (w == "CONDITION" || w == "COND") {
     advance();
     // A programmer-named condition (rule 99): the name is use-declared,
     // like an implicit variable (ADR-011); sema assigns its dispatch key.
@@ -1612,9 +1683,7 @@ std::string Parser::parseCondition(std::string* fileArg) {
     advance();
     if (!expect(Tok::RParen, "(99)"))
       return "";
-    if (name == "ERROR" || name == "SIZE" || name == "SUBSCRIPTRANGE" || name == "ZERODIVIDE" ||
-        name == "CONVERSION" || name == "STRINGRANGE" || name == "FINISH" || name == "AREA" ||
-        name == "UNDERFLOW" || name == "OVERFLOW" || name == "FIXEDOVERFLOW") {
+    if (isBuiltinCond(name)) {
       d_.error(nl, name + " is not a valid programmer-named condition", "(99)");
       return "";
     }
@@ -1656,7 +1725,29 @@ std::string Parser::parseCondition(std::string* fileArg) {
     }
     return "ENDPAGE";
   }
-  if (w == "KEY" || w == "NAME" || w == "RECORD" || w == "TRANSMIT") {
+  if (w == "STORAGE" || w == "STRINGSIZE" || w == "STRZ" || w == "CONFORMANCE" ||
+      w == "ANYCONDITION" || w == "ATTENTION") {
+    advance();
+    if (w == "STRINGSIZE" || w == "STRZ")
+      return "STRINGSIZE";
+    return w;
+  }
+  if (w == "KEY" || w == "NAME" || w == "RECORD") {
+    // File conditions (IBM Table 57, always enabled): keyed per FILE variable
+    // like ENDFILE/UNDEFINEDFILE (sema checks the FILE reference).
+    advance();
+    if (at(Tok::LParen)) {
+      advance();
+      if (at(Tok::Word)) {
+        if (fileArg)
+          *fileArg = cur().text;
+        advance();
+      }
+      expect(Tok::RParen, "(97)");
+    }
+    return w;
+  }
+  if (w == "TRANSMIT") {
     advance();
     if (at(Tok::LParen))
       skipParen("(97)");
@@ -1670,56 +1761,105 @@ std::string Parser::parseCondition(std::string* fileArg) {
 // on-statement ::= ON condition [SNAP] {unconditional-statement | SYSTEM ; }
 //                                                              rule (91)
 StmtP Parser::parseOn(Proc* owner) {
-  auto st = std::make_unique<Stmt>();
-  st->loc = cur().loc;
+  SourceLoc loc = cur().loc;
   advance(); // ON
-  st->kind = Stmt::On;
-  st->condName = parseCondition(&st->fileIdent);
-  if (st->condName.empty()) {
-    resync();
-    return nullptr;
+  // IBM ON grammar (ref. 22417-22432): comma-separated condition list shares
+  // one optional SNAP and one ON-unit. Parse the list once, then re-parse the
+  // unit tokens per condition so every statement owns its own AST nodes.
+  std::vector<std::pair<std::string, std::string>> conds;
+  for (;;) {
+    std::string fileArg;
+    std::string cn = parseCondition(&fileArg);
+    if (cn.empty()) {
+      resync();
+      return nullptr;
+    }
+    conds.push_back({cn, fileArg});
+    if (!eat(Tok::Comma))
+      break;
   }
+  bool snap = false;
   if (atWord("SNAP")) {
-    SourceLoc l = cur().loc;
     advance();
-    st->snap = true;
-    d_.warn(l, "SNAP is accepted but has no effect in this stage", "(91)");
+    snap = true;
   }
   // ON ERROR SYSTEM; establishes the system action (rule 91).
+  bool isSystem = false;
   if (atWord("SYSTEM") && peek().kind == Tok::Semi) {
     advance();
-    st->isSystem = true;
     expect(Tok::Semi, "(91)");
+    isSystem = true;
+  }
+  size_t unitSave = i_, unitEnd = i_;
+  auto parseOne = [&](size_t k) -> StmtP {
+    i_ = unitSave;
+    auto st = std::make_unique<Stmt>();
+    st->loc = loc;
+    st->kind = Stmt::On;
+    st->condName = conds[k].first;
+    st->fileIdent = conds[k].second;
+    st->snap = snap;
+    st->isSystem = isSystem;
+    if (isSystem) {
+      unitEnd = unitSave;
+      return st;
+    }
+    StmtP u = parseStatement(owner);
+    if (!u) {
+      d_.error(cur().loc, "expected an unconditional statement as the ON-unit", "(91)");
+      resync();
+      return nullptr;
+    }
+    if (u->kind == Stmt::If) {
+      d_.error(u->loc, "an ON-unit must be an unconditional statement", "(91)");
+      resync();
+      return nullptr;
+    }
+    unitEnd = i_;
+    st->unit = std::move(u);
     return st;
+  };
+  std::vector<StmtP> list;
+  for (size_t k = 0; k < conds.size(); ++k) {
+    StmtP one = parseOne(k);
+    if (!one)
+      return nullptr;
+    list.push_back(std::move(one));
   }
-  StmtP u = parseStatement(owner);
-  if (!u) {
-    d_.error(cur().loc, "expected an unconditional statement as the ON-unit", "(91)");
-    resync();
-    return nullptr;
-  }
-  if (u->kind == Stmt::If) {
-    d_.error(u->loc, "an ON-unit must be an unconditional statement", "(91)");
-    resync();
-    return nullptr;
-  }
-  st->unit = std::move(u);
-  return st;
+  i_ = unitEnd;
+  if (conds.size() == 1)
+    return std::move(list.back());
+  auto g = std::make_unique<Stmt>();
+  g->loc = loc;
+  g->kind = Stmt::Group;
+  g->body = std::move(list);
+  return g;
 }
 
-// revert-statement ::= REVERT condition ;                      rule (92)
+// revert-statement ::= REVERT condition [, condition ...] ;    rule (92)
 StmtP Parser::parseRevert() {
-  auto st = std::make_unique<Stmt>();
-  st->loc = cur().loc;
+  SourceLoc loc = cur().loc;
   advance(); // REVERT
-  st->kind = Stmt::Revert;
-  st->condName = parseCondition(&st->fileIdent);
-  if (st->condName.empty()) {
-    resync();
-    return nullptr;
+  auto g = std::make_unique<Stmt>();
+  g->loc = loc;
+  g->kind = Stmt::Group;
+  for (;;) {
+    auto st = std::make_unique<Stmt>();
+    st->loc = loc;
+    st->kind = Stmt::Revert;
+    st->condName = parseCondition(&st->fileIdent);
+    if (st->condName.empty()) {
+      resync();
+      return nullptr;
+    }
+    g->body.push_back(std::move(st));
+    if (!eat(Tok::Comma))
+      break;
   }
   expect(Tok::Semi, "(92)");
-  return st;
+  if (g->body.size() == 1)
+    return std::move(g->body[0]);
+  return g;
 }
 
 // signal-statement ::= SIGNAL condition ;                      rule (93)
@@ -1730,6 +1870,11 @@ StmtP Parser::parseSignal() {
   st->kind = Stmt::Signal;
   st->condName = parseCondition(&st->fileIdent);
   if (st->condName.empty()) {
+    resync();
+    return nullptr;
+  }
+  if (st->condName == "ANYCONDITION") {
+    d_.error(st->loc, "SIGNAL ANYCONDITION is not allowed", "(93)");
     resync();
     return nullptr;
   }
@@ -2658,7 +2803,14 @@ void Parser::parseDeclTail(DeclItem& item) {
         advance();
         continue;
       }
-      if (w == "STATIC" || w == "AUTOMATIC" || w == "AUTO" || w == "AUTO" || w == "INTERNAL" || w == "INT" || w == "INT") {
+      if (w == "INTERNAL" || w == "INT") {
+        // INTERNAL on a CONDITION declaration (IBM 22885): recorded and
+        // validated in sema, which sees whether CONDITION is also present.
+        item.internalAttr = true;
+        advance();
+        continue;
+      }
+      if (w == "STATIC" || w == "AUTOMATIC" || w == "AUTO") {
         // STATIC (rule 23): true static storage for all types (not just AREA).
         // Non-AREA STATIC variables get true static storage (LLVM global).
         // STATIC AREA (rule (20)) keeps its region for the whole program.
@@ -2698,6 +2850,40 @@ void Parser::parseDeclTail(DeclItem& item) {
           else if (atWord("UPPER")) { item.extCase = 3; advance(); }
           else { d_.warn(cur().loc, "ignoring unsupported EXTCASE value", "(34)"); advance(); }
           if (at(Tok::RParen)) advance();
+        }
+        continue;
+      }
+      if (w == "LIMITED") {
+        item.limited = true;
+        advance();
+        continue;
+      }
+      if (w == "BYVALUE") {
+        item.paramByVal = true;
+        advance();
+        continue;
+      }
+      if (w == "BYADDR") {
+        item.paramByAddr = true;
+        advance();
+        continue;
+      }
+      if (w == "INONLY" || w == "INOUT" || w == "OUTONLY") {
+        item.paramDir = w == "INONLY" ? 1 : (w == "INOUT" ? 2 : 3);
+        advance();
+        continue;
+      }
+      if (w == "HANDLE") {
+        advance();
+        item.handleAttr = true;
+        if (expect(Tok::LParen, "(15)")) {
+          if (at(Tok::Word)) {
+            item.handleRef = cur().text;
+            advance();
+          } else {
+            d_.error(cur().loc, "expected a structure type name in HANDLE(...)", "(15)");
+          }
+          expect(Tok::RParen, "(15)");
         }
         continue;
       }
@@ -3420,6 +3606,22 @@ void Parser::parseDeclTail(DeclItem& item) {
       item.ty = Type::fixedDec(bag.prec > 0 ? bag.prec : 5, bag.scale);
   }
   item.ty.dims = arrDims;
+  if (item.isEntry || item.entryVariable) {
+    // ENTRY declaration / ENTRY VARIABLE storage: carry the parameter
+    // descriptor and result type on the Type so aggregates can hold it.
+    bool isFn = item.entryIsFunction || item.ty.entryIsFunction;
+    Type rt = item.entryIsFunction
+                  ? item.entryRetTy
+                  : (item.ty.entryRetTy ? *item.ty.entryRetTy : Type::voidTy());
+    Type et = Type::entryTy(item.entryParams, isFn, rt);
+    et.limitedEntry = item.limited || item.ty.limitedEntry;
+    et.dims = item.ty.dims;
+    item.ty = et;
+  }
+  if (item.handleAttr) {
+    item.ty = Type::ptr();
+    item.ty.dims = arrDims;
+  }
   item.controlled = bag.controlled;
    item.aligned = bag.aligned;
    item.unaligned = bag.unaligned;
@@ -3564,7 +3766,9 @@ bool Parser::tryParseDimension(std::vector<Dim>& out, std::vector<ExprP>& dynBou
            w == "CTL" || w == "AREA" || w == "OFFSET" || w == "VARIABLE" || w == "TASK" ||
            w == "EVENT" || w == "CELL" || w == "UNION" || w == "SECONDARY" || w == "PICTURE" || w == "PIG" ||
            w == "PIC" || w == "LABEL" || w == "COMPLEX" || w == "CPLX" || w == "CPLX" || w == "REAL" ||
-           w == "LIKE" || w == "FILE" || w == "ENTRY" || w == "DEFINED" || w == "DEF" || w == "DEF" || w == "INITACROSS" || w == "ORDINAL";
+           w == "LIKE" || w == "FILE" || w == "ENTRY" || w == "DEFINED" || w == "DEF" || w == "DEF" || w == "INITACROSS" || w == "ORDINAL" ||
+           w == "LIMITED" || w == "BYVALUE" || w == "BYADDR" || w == "INONLY" || w == "INOUT" ||
+           w == "OUTONLY" || w == "HANDLE";
   };
   if (at(Tok::Word) && isAttrWord(cur().text)) {
     out = std::move(axes);
@@ -3595,6 +3799,63 @@ bool Parser::tryParseDimension(std::vector<Dim>& out, std::vector<ExprP>& dynBou
 // (`(*) FIXED BIN(31)`); the wishlist order (`FIXED BIN(31)(*)`) is accepted
 // too so existing libnet declarations compile unchanged.
 bool Parser::parseDescriptorType(Type& out) {
+  // Descriptor passing-mode and linkage attributes (BYVALUE/BYADDR/INONLY/
+  // INOUT/OUTONLY/LIMITED): IBM allows them before or after the data type.
+  auto takePassing = [&](bool& byV, bool& byA, bool& lim, int& dir) {
+    for (;;) {
+      if (atWord("BYVALUE")) { byV = true; advance(); }
+      else if (atWord("BYADDR")) { byA = true; advance(); }
+      else if (atWord("LIMITED")) { lim = true; advance(); }
+      else if (atWord("INONLY")) { dir = 1; advance(); }
+      else if (atWord("INOUT")) { dir = 2; advance(); }
+      else if (atWord("OUTONLY")) { dir = 3; advance(); }
+      else break;
+    }
+  };
+  bool dByVal = false, dByAddr = false, dLimited = false;
+  int dDir = 0;
+  takePassing(dByVal, dByAddr, dLimited, dDir);
+  auto finishPassing = [&](Type& t) {
+    bool bv = false, ba = false, lm = false;
+    int dr = 0;
+    takePassing(bv, ba, lm, dr);
+    t.paramByVal = t.paramByVal || dByVal || bv;
+    t.paramByAddr = t.paramByAddr || dByAddr || ba;
+    t.limitedEntry = t.limitedEntry || dLimited || lm;
+    t.paramDir = dDir ? dDir : dr;
+  };
+  // TYPE defined-type-name inside an ENTRY descriptor (IBM 9022-9026).
+  if (atWord("TYPE")) {
+    advance();
+    out = Type();
+    if (at(Tok::Word)) {
+      out.typeRef = cur().text;
+      advance();
+    } else {
+      d_.error(cur().loc, "expected a type name after TYPE in descriptor", "(38)");
+    }
+    finishPassing(out);
+    return true;
+  }
+  // LIKE reference inside an ENTRY descriptor.
+  if (atWord("LIKE")) {
+    advance();
+    out = Type();
+    if (at(Tok::Word)) {
+      out.likeRef = cur().text;
+      advance();
+      while (eat(Tok::Dot)) {
+        if (at(Tok::Word)) {
+          out.likeRef += "." + cur().text;
+          advance();
+        } else break;
+      }
+    } else {
+      d_.error(cur().loc, "expected a reference after LIKE in descriptor", "(38)");
+    }
+    finishPassing(out);
+    return true;
+  }
   // One leading/trailing '*' dimension group in either position: `(*)`, or a
   // leading '*' with constant later bounds `(*, n[, m...])` (rules (13),(36)).
   // Fixed-first, non-first '*', and non-constant bounds diagnose (36).
@@ -3727,9 +3988,11 @@ bool Parser::parseDescriptorType(Type& out) {
       out = Type::ptr();
       for (const auto& d : starDims)
         out.dims.push_back(d);
+      finishPassing(out);
       return true;
     }
     out = Type::ptr();
+    finishPassing(out);
     return true;
   }
   // An AREA parameter (rule (20)): the runtime region pointer, passed like any
@@ -3749,6 +4012,7 @@ bool Parser::parseDescriptorType(Type& out) {
       } while (depth > 0 && !at(Tok::Eof));
     }
     out = Type::areaTy();
+    finishPassing(out);
     return true;
   }
   // An OFFSET parameter (rule (22)): an opaque locator, passed by reference.
@@ -3770,6 +4034,7 @@ bool Parser::parseDescriptorType(Type& out) {
       } while (depth > 0 && !at(Tok::Eof));
     }
     out = Type::offsetTy();
+    finishPassing(out);
     return true;
   }
   // An ENTRY parameter (IBM ENTRY VARIABLE extension, ADR-171): a procedure
@@ -3778,23 +4043,27 @@ bool Parser::parseDescriptorType(Type& out) {
   // procedure value so argument checks and the ABI agree across modules.
   if (atWord("ENTRY") || atWord("ENT")) {
     advance();
-    if (at(Tok::LParen)) {
-      std::vector<Type> nested;
+    std::vector<Type> nested;
+    if (at(Tok::LParen))
       parseEntryParams(nested);
-    }
+    bool isFn = false;
+    Type rt = Type::voidTy();
     if (atWord("RETURNS")) {
       advance();
       if (expect(Tok::LParen, "(38)")) {
-        Type rt;
+        isFn = true;
         parseDescriptorType(rt);
         expect(Tok::RParen, "(38)");
       }
     }
-    // An entry parameter may carry VARIABLE (ADR-171); it does not change the
-    // by-reference ABI, so it is accepted and ignored here.
-    if (atWord("VARIABLE"))
+    // VARIABLE and LIMITED may appear in either order after ENTRY.
+    while (atWord("VARIABLE") || atWord("LIMITED")) {
+      if (atWord("LIMITED"))
+        dLimited = true;
       advance();
-    out = Type::entryTy();
+    }
+    out = Type::entryTy(nested, isFn, rt);
+    finishPassing(out);
     return true;
   }
   AttrBag bag;
@@ -3834,6 +4103,7 @@ bool Parser::parseDescriptorType(Type& out) {
       out.controlled = bag.controlled;
       for (const auto& d : starDims)
         out.dims.push_back(d);
+      finishPassing(out);
       return true;
     }
     out = Type::chr(bag.slen > 0 ? bag.slen : 1, bag.varying);
@@ -3848,6 +4118,7 @@ bool Parser::parseDescriptorType(Type& out) {
     out = Type::bit(bag.slen > 0 ? bag.slen : 1);
     if (hasStar && bag.slen > 1) {
       /* BIT(n>1) element arrays served (rule (12)). */
+      finishPassing(out);
       return true;
     }
     if (bag.starLen)
@@ -3876,6 +4147,7 @@ bool Parser::parseDescriptorType(Type& out) {
     out.controlled = bag.controlled;
   }
   // adjustable-length VARYING arrays served (rule 12).
+  finishPassing(out);
   return true;
 }
 
@@ -3884,9 +4156,53 @@ bool Parser::parseEntryParams(std::vector<Type>& params) {
   if (!expect(Tok::LParen, "(38)"))
     return false;
   while (!at(Tok::RParen) && !at(Tok::Eof)) {
-    Type t;
-    parseDescriptorType(t);
-    params.push_back(t);
+    if (at(Tok::Star)) {
+      // A bare '*' parameter descriptor matches an argument of any type.
+      Type t;
+      t.wildcardDescr = true;
+      params.push_back(t);
+      advance();
+    } else if (at(Tok::Number)) {
+      // Inline level-numbered structure descriptor: group sibling items by
+      // level numbers into one structure Type.
+      std::vector<DeclItem> items;
+      DeclItem first;
+      parseDeclItem(first);
+      items.push_back(std::move(first));
+      while (at(Tok::Comma) && peek().kind == Tok::Number) {
+        advance(); // comma
+        DeclItem it;
+        parseDeclItem(it);
+        items.push_back(std::move(it));
+      }
+      std::function<Type(size_t&, int)> buildLvl = [&](size_t& p, int lvl) -> Type {
+        const DeclItem& self = items[p];
+        Type leaf = self.ty;
+        if (!self.typeRef.empty())
+          leaf.typeRef = self.typeRef;
+        ++p;
+        std::vector<Member> ms;
+        while (p < items.size() && items[p].level > lvl) {
+          std::string mname = items[p].name;
+          int childLvl = items[p].level;
+          Type ct = buildLvl(p, childLvl);
+          ms.push_back({mname, ct});
+        }
+        if (!ms.empty()) {
+          Type st = Type::structTy(std::move(ms));
+          st.dims = leaf.dims;
+          return st;
+        }
+        return leaf;
+      };
+      size_t pos = 0;
+      Type root = buildLvl(pos, items[0].level);
+      params.push_back(root);
+    } else {
+      Type t;
+      parseDescriptorType(t);
+      params.push_back(t);
+    }
     if (!eat(Tok::Comma))
       break;
   }
@@ -4954,6 +5270,61 @@ StmtP Parser::parseCall() {
   }
   st->name = cur().text;
   advance();
+  // Indirect CALL through a qualified or subscripted ENTRY value (IBM 8931,
+  // 8978): CALL S.cb(args) or CALL C(i)(args). A (...) group belongs to the
+  // target's subscripts only when another '(' immediately follows it.
+  {
+    ExprP ct;
+    for (;;) {
+      if (at(Tok::Dot) && peek().kind == Tok::Word) {
+        advance(); // '.'
+        std::string mn = cur().text;
+        advance();
+        if (!ct) {
+          auto vr = std::make_unique<Expr>();
+          vr->kind = Expr::VarRef;
+          vr->name = st->name;
+          vr->loc = st->loc;
+          ct = std::move(vr);
+        }
+        ct->path.push_back(mn);
+        continue;
+      }
+      if (at(Tok::LParen)) {
+        size_t la = i_;
+        int depth = 0;
+        do {
+          if (t_[la].kind == Tok::LParen) ++depth;
+          else if (t_[la].kind == Tok::RParen) --depth;
+          ++la;
+        } while (depth > 0 && la < t_.size() && t_[la].kind != Tok::Eof);
+        if (t_[la].kind != Tok::LParen)
+          break;
+        advance(); // '(' of subscripts
+        auto ce = std::make_unique<Expr>();
+        ce->kind = Expr::Call;
+        ce->loc = st->loc;
+        if (ct) {
+          ce->name = ct->name;
+          ce->path = ct->path;
+        } else {
+          ce->name = st->name;
+        }
+        if (!at(Tok::RParen)) {
+          for (;;) {
+            ce->args.push_back(parseExpr());
+            if (!eat(Tok::Comma))
+              break;
+          }
+        }
+        expect(Tok::RParen, "(78)");
+        ct = std::move(ce);
+        continue;
+      }
+      break;
+    }
+    st->callTarget = std::move(ct);
+  }
   if (eat(Tok::LParen)) { // rule (80)
     if (!at(Tok::RParen)) {
       for (;;) {

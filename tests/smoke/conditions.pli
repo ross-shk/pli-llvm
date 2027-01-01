@@ -22,16 +22,16 @@
    signal error;
    revert error;
 
-   /* bounds trap resumes with clamped index */
-   on subscriptrange put skip list('bad index');
+    /* SUBSCRIPTRANGE normal return raises ERROR (IBM) */
+    on error begin;
+      put skip list('caught subrg promotion');
+    end;
+    on subscriptrange put skip list('bad index');
 
-   i = 0;
-   put skip list('a(0)->', a(i));
-   if a(i) ^= 10 then do;
-      put skip list('FAIL: a(0) =', a(i));
-      stop;
-   end;
-   revert subscriptrange;
+    i = 0;
+    put skip list('a(0)->', a(i));
+    revert subscriptrange;
+    revert error;
 
    /* overflow guard for money math */
    total = 0;

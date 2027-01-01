@@ -325,6 +325,9 @@ if(NOT PLI_VERSION)
 endif()
 
 add_executable(pli ${PLI_SOURCES})
+if(MSVC)
+  target_link_options(pli PRIVATE /STACK:16777216)
+endif()
 target_include_directories(pli PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_BINARY_DIR})
 # LLVM/Clang/lld headers as SYSTEM to suppress their warnings under -Werror.
 # LLD_INCLUDE_DIR is found above but is not part of LLVM_INCLUDE_DIRS: brew

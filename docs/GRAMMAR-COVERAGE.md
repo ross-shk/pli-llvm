@@ -173,6 +173,7 @@ entry points below are where that chain terminates.
 | `FIXED BINARY` up to 127 bits (z/OS 6.2) | served | max precision raised to 127 and storage widened to i128; literals/INITIAL/VALUE scale, arithmetic, conversion, overflow traps, and list-directed/DISPLAY I/O served (`fixed_bin128.pli`, ADR-403) |
 | `RESEXP` (ADR-259) | rejected / not built — recorded | condition-raising opt-in rejected by plan §21 (OB §12.6 / WS-K9); no surface syntax or semantics accepted into the tree; not TR 25.084 scope |
 | `INLIST` / `INARRAY` (ADR-369) | rejected / not built — recorded | membership operators rejected by plan §21 (OB §12.8 / K11); `CHAR(n≤4)` word-compare idea stays in the string path; no surface syntax accepted into the tree; not TR 25.084 scope |
+| ON context builtins (CF-10b) | served | `ONPROC`/`ONPROCEDURE`/`ONLOC` return the raiser procedure name CHAR(64) blank-padded in an ON unit, blanks outside; `ONCONDCOND` returns the condition name CHAR(64) for user conditions (key>0||key<=-2000000), blanks for fixed conditions; `ONCONDID`/`ONCODE` return the runtime ONCODE; `ONCHAR` expression returns the offending character in CONVERSION (blank outside); `ONCHAR=` and `ONSOURCE=` pseudovariables correct the conversion source and retry; all via task-local `pli_on_ctx_push`/`pop` stack (ADR-421) |
 
 ## Gate 0 Resolutions (scan-uncertain / print-gated items, ADR-392)
 

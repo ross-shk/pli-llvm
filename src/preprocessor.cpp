@@ -412,6 +412,19 @@ size_t Preprocessor::processDirective(const fs::path& path, const std::string& s
   // %END without %DO — a PL/I compile-time directive (e.g. closing a
   // non-%PROCEDURE PL/I block). Consume it; the PL/I END statement that
   // accompanies it handles the actual block termination.
+  // %PROCESS [options] ; — compiler-option directive (IBM ref. 15908-15925),
+  // synonym of *PROCESS. Accepted and consumed before parsing.
+  if (name == "PROCESS") {
+    size_t end = findDirectiveEnd(source, wordEnd);
+    if (end == npos) {
+      error(path, directiveLine, directiveCol, "unterminated %PROCESS directive");
+      semPos = wordEnd;
+      return npos;
+    }
+    semPos = end;
+    return end + 1;
+  }
+
   if (name == "END") {
     size_t end = findDirectiveEnd(source, wordEnd);
     if (end == npos) {

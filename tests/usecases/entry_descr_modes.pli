@@ -1,0 +1,11 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_entry_descr_modes: procedure options(main);
+  dcl cb entry(pointer byvalue) variable;
+  cb = take_p;
+  call cb(null());
+  put skip list('PASS byvalue descr');
+  return;
+ take_p: procedure(p);
+  dcl p pointer byvalue;
+ end take_p;
+ end ut_entry_descr_modes;

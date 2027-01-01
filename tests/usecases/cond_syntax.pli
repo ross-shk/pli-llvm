@@ -1,0 +1,21 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_cond_syntax: procedure options(main);
+  dcl u_c condition, u_v fixed bin(31) initial(0);
+  dcl f file;
+  on cond (u_c) u_v = 1;
+  signal cond (u_c);
+  on storage u_v = 2;
+  on stringsize u_v = 3;
+  on strz u_v = 4;
+  on conformance u_v = 5;
+  on anycondition u_v = 6;
+  on attention u_v = 7;
+  on record(f) u_v = 8;
+  on key(f) u_v = 9;
+  on name(f) u_v = 10;
+  revert error, size;
+  if u_v = 1 then
+   put skip list('PASS cond syntax');
+  else
+   put skip list('bad u_v=', u_v);
+ end ut_cond_syntax;

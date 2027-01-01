@@ -1,0 +1,24 @@
+ /* Regression test for compiler condition and entry semantics. */
+ ut_size_builtins: procedure options(main);
+   dcl 1 s, 2 a char(10), 2 b fixed bin(31);
+   dcl n fixed bin(31);
+   n = size(s);
+   if n < 14 then do;
+     put skip list('bad size=', n);
+     return;
+   end;
+   if stg(s) ^= n | storage(s) ^= n then do;
+     put skip list('bad synonyms');
+     return;
+   end;
+   if size(:s:) < 14 then do;
+     put skip list('bad typesize');
+     return;
+   end;
+   if currentsize(s) ^= n then do;
+     put skip list('bad currentsize');
+     return;
+   end;
+   
+   put skip list('PASS size builtins');
+ end ut_size_builtins;

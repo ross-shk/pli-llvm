@@ -1,0 +1,31 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_cond_semantics: procedure options(main);
+  dcl z fixed bin(31) initial(0);
+  dcl u_c condition;
+  dcl c_cond fixed bin(31), c_zdiv fixed bin(31), c_err fixed bin(31);
+  c_cond = 0;
+  c_zdiv = 0;
+  c_err = 0;
+  on condition (u_c) c_cond = oncode();
+  signal condition (u_c);
+  on zerodivide system;
+  on zerodivide begin;
+   c_zdiv = oncode();
+   go to zd_out;
+  end;
+  (subscriptrange): signal zerodivide;
+ zd_out:
+  on error begin;
+   on error system;
+   c_err = oncode();
+   go to err_out;
+  end;
+  (subscriptrange): signal subscriptrange;
+  put skip list('bad: subrg resumed');
+  return;
+ err_out:
+  if c_cond = 500 & c_zdiv = 320 & c_err >= 1000 & oncode() = 0 then
+   put skip list('PASS cond semantics');
+  else
+   put skip list('bad codes', c_cond, c_zdiv, c_err);
+ end ut_cond_semantics;

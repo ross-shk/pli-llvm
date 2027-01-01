@@ -176,6 +176,13 @@ struct DeclItem {
   Symbol* sym = nullptr;
   bool isEntry = false;          // DECLARE name ENTRY(...) (rule 38)
   bool entryVariable = false;    // ENTRY ... VARIABLE (IBM extension, ADR-171)
+  bool limited = false;          // LIMITED attribute on an ENTRY declaration
+  bool paramByVal = false;       // BYVALUE on a parameter declaration
+  bool paramByAddr = false;      // BYADDR on a parameter declaration
+  int paramDir = 0;              // INONLY(1) / INOUT(2) / OUTONLY(3)
+  bool handleAttr = false;       // HANDLE attribute (typed handle)
+  std::string handleRef;         // HANDLE(structure-type-name) target
+  bool internalAttr = false;     // INTERNAL on a CONDITION declaration
   bool isCondition = false;      // DECLARE name CONDITION; (rule 9)
   bool fileAttr = false;         // DECLARE name FILE (rules 39,40): a named file
   std::vector<Type> entryParams; // ENTRY ( ... ) descriptor
@@ -312,12 +319,15 @@ struct Stmt {
   // (STRINGRANGE)/(NOSTRINGRANGE) prefix (rules (60)-(63)): 0 = inherit
   // (disabled unless an enclosing scope enables it), 1 = enable, -1 = disable.
   int strRange = 0;
+  int strz = 0; // (STRINGSIZE)/(STRZ) prefix: 0 inherit, 1 enable, -1 disable
   StmtP thenS, elseS;
   std::vector<StmtP> body;
 
   std::string name;      // DO control variable, CALL target, ENTRY name
   Symbol* sym = nullptr; // resolved control variable / callee
   Type aliasTy;          // DEFINE ALIAS type (extension, ADR-114)
+  std::string aliasTypeRef; // DEFINE ALIAS ... TYPE target (alias of alias)
+  ExprP callTarget;      // CALL target when not a plain name (e.g. cbs(1), s.cb)
   // DEFINE ORDINAL (extension, ADR-404): named ordered value set.
   std::vector<std::string> ordinalMembers;
   std::vector<ExprP> ordinalMemberValues; // parallel; null when VALUE omitted
@@ -439,6 +449,11 @@ struct Stmt {
   static constexpr int kUnderflowCondKey = -8;      // UNDERFLOW (rule 94, ADR-326)
   static constexpr int kOverflowCondKey = -9;       // OVERFLOW (rule 94, ADR-333)
   static constexpr int kFixedoverflowCondKey = -10; // FIXEDOVERFLOW (rule 94, ADR-334)
+  static constexpr int kStringSizeCondKey = -11;    // STRINGSIZE / STRZ
+  static constexpr int kStorageCondKey = -12;       // STORAGE
+  static constexpr int kConformanceCondKey = -13;   // CONFORMANCE
+  static constexpr int kAnyConditionCondKey = -14;  // ANYCONDITION
+  static constexpr int kAttentionCondKey = -15;     // ATTENTION
   // ENDFILE(f) and UNDEFINEDFILE(f) (rule 97) are file conditions: each key is
   // its base minus the FILE variable's runtime slot, so every file has its own
   // handler. Mirrored in runtime/rt_file.c (RT_ENDFILE_KEY_BASE /
@@ -448,11 +463,17 @@ struct Stmt {
   // ENDPAGE(f) (rule 97): raised when a STREAM PRINT file exceeds PAGESIZE.
   // Keyed by file slot like ENDFILE/UNDEFINEDFILE. Mirrored in rt_stream.c.
   static constexpr int kEndpageBaseCondKey = -3000;
+  static constexpr int kRecordBaseCondKey = -4000;  // RECORD(f)
+  static constexpr int kKeyBaseCondKey = -5000;     // KEY(f)
+  static constexpr int kNameBaseCondKey = -6000;    // NAME(f)
   std::string condName; // e.g. "ERROR", "SIZE", "SUBSCRIPTRANGE", "ZERODIVIDE",
                         // or a rule (99) condition name
   int condKey = 0;      // 0 = ERROR, negative = fixed key above, else condNames index + 1
+  bool nonLocalGoto = false; // GO TO label owned by an enclosing procedure
+  long long gotoLabelId = 0; // cross-procedure label identity for escape code 6
   bool snap = false;
   bool isSystem = false;
+  bool resignal = false; // RESIGNAL statement inside an ON-unit
   StmtP unit;
   int onIndex = -1; // dense handler id assigned during lowering (rule 91)
   // Establishing-frame automatics the ON-unit touches (rule 91): collected by
@@ -632,6 +653,14 @@ inline DeclItem cloneDeclItem(const DeclItem& base) {
   r.optional = base.optional;
   r.isCondition = base.isCondition;
   r.entryVariable = base.entryVariable;
+  r.limited = base.limited;
+  r.paramByVal = base.paramByVal;
+  r.paramByAddr = base.paramByAddr;
+  r.paramDir = base.paramDir;
+  r.handleAttr = base.handleAttr;
+  r.handleRef = base.handleRef;
+  r.internalAttr = base.internalAttr;
+  r.entryParams = base.entryParams;
   r.entryIsFunction = base.entryIsFunction;
   r.entryRetTy = base.entryRetTy;
   r.returnsStructName = base.returnsStructName;

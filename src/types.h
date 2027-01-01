@@ -213,6 +213,25 @@ struct Type {
   // If non-empty, describes the expected ArrayDesc layout at call sites.
   std::vector<AxisDesc> paramAxes;
 
+  // ENTRY signature descriptor carried on TK::Entry types so entry variables,
+  // arrays of entries and structure-member entries are self-describing.
+  std::vector<Type> entryParams;
+  bool entryIsFunction = false;
+  std::shared_ptr<Type> entryRetTy;
+  // Per-parameter passing attributes (ENTRY descriptor or parameter decl).
+  bool paramByVal = false;
+  bool paramByAddr = false;
+  int paramDir = 0;           // 0 default, 1 INONLY, 2 INOUT, 3 OUTONLY
+  bool limitedEntry = false;  // LIMITED ENTRY value or parameter
+  // Unresolved descriptor references (TYPE name / LIKE ref), resolved by sema.
+  std::string typeRef;
+  std::string likeRef;
+  bool wildcardDescr = false; // entry(*) descriptor wildcard parameter
+  // Strong DEFINE STRUCTURE type identity (non-zero on a strong struct type)
+  // and typed HANDLE target strong type id (handleId != 0 means HANDLE).
+  int strongId = 0;
+  int handleId = 0;
+
   // Copy/move/destroy are custom (deep-copy members) and defined below Member.
   Type() = default;
   Type(const Type& o);
@@ -286,8 +305,18 @@ struct Type {
     return t;
   }
   // An ENTRY value (IBM Enterprise PL/I ENTRY VARIABLE extension, ADR-171): a
-  // procedure pointer. The parameter descriptor and result type live on the
-  // Symbol; the Type only marks the value as callable/assignable.
+  // procedure pointer. Self-describing overload also records the parameter
+  // descriptors and result type directly on the Type.
+  static Type entryTy(const std::vector<Type>& params, bool isFn = false,
+                      const Type& ret = Type::voidTy()) {
+    Type t;
+    t.k = TK::Entry;
+    t.entryParams = params;
+    t.entryIsFunction = isFn;
+    if (isFn)
+      t.entryRetTy = std::make_shared<Type>(ret);
+    return t;
+  }
   static Type entryTy() {
     Type t;
     t.k = TK::Entry;
@@ -489,6 +518,18 @@ inline Type& Type::operator=(const Type& o) {
   picture = o.picture;
   dims = o.dims;
   paramAxes = o.paramAxes;
+  entryParams = o.entryParams;
+  entryIsFunction = o.entryIsFunction;
+  entryRetTy = o.entryRetTy ? std::make_shared<Type>(*o.entryRetTy) : nullptr;
+  paramByVal = o.paramByVal;
+  paramByAddr = o.paramByAddr;
+  paramDir = o.paramDir;
+  limitedEntry = o.limitedEntry;
+  typeRef = o.typeRef;
+  likeRef = o.likeRef;
+  wildcardDescr = o.wildcardDescr;
+  strongId = o.strongId;
+  handleId = o.handleId;
   members.clear();
   members.reserve(o.members.size());
   for (const auto& m : o.members)

@@ -1,0 +1,18 @@
+/* Regression test for compiler condition and entry semantics. */
+ define alias u_cb_t entry(pointer, fixed bin(31));
+ define alias u_cb2_t type u_cb_t;
+ define structure 1 u_pt_a, 2 x fixed bin(31);
+ define alias u_pt_b type u_pt_a;
+ ut_alias_entry: procedure options(main);
+  dcl cb type u_cb2_t variable;
+  dcl p type u_pt_b;
+  cb = cb_proc;
+  p.x = 9;
+  call cb(null(), p.x);
+  return;
+ cb_proc: procedure(r, v);
+  dcl r pointer, v fixed bin(31);
+  if v = 9 then
+   put skip list('PASS alias entry');
+ end cb_proc;
+ end ut_alias_entry;

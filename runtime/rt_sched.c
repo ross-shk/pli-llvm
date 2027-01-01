@@ -597,6 +597,14 @@ static int rt_fiber_prepare(pli_fiber *f, void *(*fn)(void *), void *arg) {
     f->local->on_sp = 0;
     f->local->oncode = 0;
     f->local->on_source = 0;
+    /* The ON context stack and CONVERSION retry state are transient per
+     * handler invocation; a recycled fiber starts with them empty. */
+    f->local->on_ctx_sp = 0;
+    f->local->conv_buf = NULL;
+    f->local->conv_lenp = NULL;
+    f->local->conv_cap = 0;
+    f->local->conv_bad_idx = 0;
+    f->local->conv_retry = 0;
     f->local->ctl_count = 0;
     // The one-entry CONTROLLED lookup cache points into the old table. With
     // the count zeroed, ctlFind must not trust it: a recycled fiber with two

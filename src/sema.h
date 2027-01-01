@@ -26,6 +26,13 @@ struct Symbol {
   bool isValue = false;       // VALUE named constant (extension, ADR-108): reassignment diagnosed
   bool isOptional = false;    // OPTIONAL parameter (extension): may be omitted at a call
   bool isCond = false;        // DECLARE name CONDITION; (rule 9) programmer-named condition
+  int condKey = 0;            // assigned condition dispatch key when hasCondKey
+  bool hasCondKey = false;    // per-declaration key (INTERNAL conditions)
+  bool paramByVal = false;    // parameter declared BYVALUE
+  bool paramByAddr = false;   // parameter declared BYADDR
+  int paramDir = 0;           // parameter INONLY/INOUT/OUTONLY (1/2/3)
+  bool limitedEntry = false;  // LIMITED on an ENTRY declaration/variable
+  int handleId = 0;           // typed HANDLE target strong struct id
   bool fileAttr = false;      // FILE variable (rules 39,40): a named file
   bool fileNonprint = false;  // NONPRINT (ADR-204): stream writes to this file discarded
   bool filePrint = false;     // PRINT (rule 40): stream file with page/line formatting
@@ -256,6 +263,11 @@ private:
   // prog_->condNames would not). A programmer-named name already declared as
   // a variable, parameter, or procedure is diagnosed.
   int resolveCondKey(Stmt* s, Scope* sc);
+  // ENTRY descriptor helpers (IBM 9022-9065): resolve TYPE/LIKE references and
+  // nested descriptors, and validate actual arguments against descriptors.
+  Type resolveDescrType(const Type& t, Scope* sc, SourceLoc loc);
+  void checkParamTypes(const std::vector<Type>& dps, const std::vector<ExprP>& args,
+                       SourceLoc loc);
   // Rule (97): resolve a file condition (ENDFILE) to its per-file dispatch
   // key — Stmt::kEndfileBaseCondKey minus the FILE variable's runtime slot.
   // Sets s->fileSym; returns 0 after diagnosing a missing or non-FILE name.
@@ -471,6 +483,8 @@ private:
   std::vector<const Stmt*> curBeginChain_;
   Stmt* curEntry_ = nullptr; // the ENTRY segment currently being checked
                              // (rule 56): enables RETURN(value) in its body
+  int condSerial_ = 0;       // unique salt source for INTERNAL condition names
+  std::vector<int> unitCondKeys_; // enclosing ON-unit keys for RESIGNAL (rule 91)
   int inUnit_ = 0;           // ON-unit nesting depth while checking (rule 91):
                              // nonzero inside a unit body, where a bare
                              // RETURN ends the unit, never the function

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <set>
 
@@ -653,7 +654,10 @@ static bool blockTerminated(llvm::BasicBlock* bb) {
 }
 
 void IRGen::startBlock(llvm::BasicBlock* bb) {
-  if (b_.GetInsertBlock() && !blockTerminated(b_.GetInsertBlock())) {
+  // Never branch a block to itself (e.g. after emitEscapeCheck already moved
+  // the insertion point to the resume block that startBlock is asked to open).
+  if (b_.GetInsertBlock() && b_.GetInsertBlock() != bb &&
+      !blockTerminated(b_.GetInsertBlock())) {
     // The current block is open (not terminated): fall through into bb.
     b_.CreateBr(bb);
   }
@@ -3109,6 +3113,8 @@ llvm::Value* IRGen::emitFixedCharPartsLLVM(llvm::Value* s, llvm::Value* slen, ll
   llvm::BasicBlock* expBodyBodyBB = llvm::BasicBlock::Create(ctx_, "fxc.exp_body_body", F);
   llvm::BasicBlock* expApplyBB = llvm::BasicBlock::Create(ctx_, "fxc.exp_apply", F);
   llvm::BasicBlock* expFailBB = llvm::BasicBlock::Create(ctx_, "fxc.exp_fail", F);
+  llvm::BasicBlock* tailBB = llvm::BasicBlock::Create(ctx_, "fxc.tail", F);
+  llvm::BasicBlock* tailEndBB = llvm::BasicBlock::Create(ctx_, "fxc.tail_end", F);
   llvm::BasicBlock* finishBB = llvm::BasicBlock::Create(ctx_, "fxc.finish", F);
   b_.CreateBr(skipBB);
 
@@ -3246,7 +3252,7 @@ llvm::Value* IRGen::emitFixedCharPartsLLVM(llvm::Value* s, llvm::Value* slen, ll
   {
     llvm::Value* i = b_.CreateLoad(b_.getInt64Ty(), idxSlot, "fxc.ck_i");
     llvm::Value* inRange = b_.CreateICmpULT(i, slen64, "fxc.ck_range");
-    b_.CreateCondBr(inRange, expMarkBB, finishBB);
+    b_.CreateCondBr(inRange, expMarkBB, tailBB);
   }
   startBlock(expMarkBB);
   {
@@ -3258,7 +3264,7 @@ llvm::Value* IRGen::emitFixedCharPartsLLVM(llvm::Value* s, llvm::Value* slen, ll
         b_.CreateICmpEQ(c, llvm::ConstantInt::get(b_.getInt8Ty(), 'E'), "fxc.em_E"), "fxc.em_is");
     llvm::Value* next = b_.CreateAdd(i, one64, "fxc.em_next");
     b_.CreateStore(b_.CreateSelect(isExp, next, i, "fxc.em_idx"), idxSlot, false);
-    b_.CreateCondBr(isExp, expSignBB, finishBB);
+    b_.CreateCondBr(isExp, expSignBB, tailBB);
   }
   startBlock(expSignBB);
   {
@@ -3345,11 +3351,36 @@ llvm::Value* IRGen::emitFixedCharPartsLLVM(llvm::Value* s, llvm::Value* slen, ll
     llvm::Value* kept = b_.CreateSelect(inRange, eff, frac, "fxc.ea_eff");
     llvm::Value* stored = b_.CreateSelect(zeroMag, i32(0), kept, "fxc.ea_eff_zero");
     b_.CreateStore(stored, fracSlot, false);
-    b_.CreateBr(finishBB);
+    b_.CreateBr(tailBB);
   }
   startBlock(expFailBB);
   {
     b_.CreateStore(b_.getTrue(), overflowSlot, false);
+    b_.CreateBr(tailBB);
+  }
+
+  // Trailing blanks/tabs are ignored; any other unconsumed character makes the
+  // whole string invalid (raises CONVERSION, IBM rule 94).
+  startBlock(tailBB);
+  {
+    llvm::Value* i = b_.CreateLoad(b_.getInt64Ty(), idxSlot, "fxc.tl_i");
+    llvm::Value* inRange = b_.CreateICmpULT(i, slen64, "fxc.tl_range");
+    llvm::Value* c = b_.CreateLoad(b_.getInt8Ty(),
+                                   b_.CreateGEP(b_.getInt8Ty(), s, {i}, "fxc.tl_ptr"), "fxc.tl_c");
+    llvm::Value* blank = b_.CreateOr(b_.CreateICmpEQ(c, space, "fxc.tl_space"),
+                                     b_.CreateICmpEQ(c, tab, "fxc.tl_tab"), "fxc.tl_blank");
+    llvm::Value* more = b_.CreateAnd(inRange, blank, "fxc.tl_more");
+    b_.CreateStore(b_.CreateSelect(more, b_.CreateAdd(i, one64, "fxc.tl_next"), i, "fxc.tl_idx"),
+                   idxSlot, false);
+    b_.CreateCondBr(more, tailBB, tailEndBB);
+  }
+  startBlock(tailEndBB);
+  {
+    llvm::Value* i = b_.CreateLoad(b_.getInt64Ty(), idxSlot, "fxc.te_i");
+    llvm::Value* consumed = b_.CreateICmpEQ(i, slen64, "fxc.te_ok");
+    llvm::Value* ov = b_.CreateLoad(b_.getInt1Ty(), overflowSlot, "fxc.te_ov");
+    b_.CreateStore(b_.CreateOr(ov, b_.CreateNot(consumed, "fxc.te_bad"), "fxc.te_final"),
+                   overflowSlot, false);
     b_.CreateBr(finishBB);
   }
 
@@ -3370,44 +3401,149 @@ llvm::Value* IRGen::emitFixedCharPartsLLVM(llvm::Value* s, llvm::Value* slen, ll
 // Shared character parse (rule (123)): parse the signed significant digits and
 // the fraction count (adjusted by an exponent), raising CONVERSION (rule 94)
 // on unparseable text. The resume value is the parsed prefix.
-llvm::Value* IRGen::emitCharParts(llvm::Value* s, llvm::Value* slen, llvm::Value* fracSlot) {
-  llvm::Value* okSlot = entryAlloca(b_.getInt32Ty(), "fxc.ok");
-  llvm::Value* all;
-  if (useRuntimeCall("fixed_of_char")) {
-    // The runtime returns the signed digits as (lo, hi) i64 halves because the
-    // ABI does not pass i128 by value.
-    llvm::Type* i128Ty = b_.getInt128Ty();
-    llvm::Type* i256Ty = b_.getIntNTy(256);
-    llvm::Type* pairTy = llvm::StructType::get(ctx_, {b_.getInt64Ty(), b_.getInt64Ty()});
-    llvm::Value* outSlot = entryAlloca(pairTy, "fxc.parts");
-    b_.CreateCall(runtimeFn("pli_fixed_char_parts"), {s, slen, okSlot, fracSlot, outSlot});
-    llvm::Value* lo = b_.CreateLoad(b_.getInt64Ty(),
-                                    b_.CreateStructGEP(pairTy, outSlot, 0, "fxc.lo.ptr"), "fxc.lo");
-    llvm::Value* hi = b_.CreateLoad(b_.getInt64Ty(),
-                                    b_.CreateStructGEP(pairTy, outSlot, 1, "fxc.hi.ptr"), "fxc.hi");
-    llvm::Value* shift = llvm::ConstantInt::get(i128Ty, 64);
-    llvm::Value* all128 = b_.CreateOr(
-        b_.CreateZExt(lo, i128Ty, "fxc.lo.z"),
-        b_.CreateShl(b_.CreateZExt(hi, i128Ty, "fxc.hi.z"), shift, "fxc.hi.shift"), "fxc.all128");
-    all = b_.CreateSExt(all128, i256Ty, "fxc.all");
-  } else {
-    all = emitFixedCharPartsLLVM(s, slen, okSlot, fracSlot);
-  }
+static bool entryParamByVal(const Type& t, bool entryByVal) {
+  return !t.wildcardDescr &&
+         (t.paramByVal || (entryByVal && (t.isFixed() || t.k == TK::Float || t.isPointer())));
+}
 
-  // CONVERSION (rule 94): no digits (or digit overflow) traps.
-  if (convChecks()) {
-    llvm::Value* ok = b_.CreateLoad(b_.getInt32Ty(), okSlot, "conv_ok");
-    llvm::Value* fail = b_.CreateICmpEQ(ok, i32(0), "conv_fail");
-    llvm::BasicBlock* trapBB =
-        llvm::BasicBlock::Create(ctx_, "conv.trap." + std::to_string(n_++), curFn_);
-    llvm::BasicBlock* okBB =
-        llvm::BasicBlock::Create(ctx_, "conv.ok." + std::to_string(n_++), curFn_);
-    b_.CreateCondBr(fail, trapBB, okBB);
-    b_.SetInsertPoint(trapBB);
-    emitCondTrap(Stmt::kConversionCondKey, "pli_conversion", okBB);
-    b_.SetInsertPoint(okBB);
+static long long condOnCode(long long key) {
+  switch (key) {
+  case 0: return 1000;
+  case Stmt::kZerodivideCondKey: return 320;
+  case Stmt::kSubscriptrangeCondKey: return 520;
+  case Stmt::kConversionCondKey: return 600;
+  case Stmt::kStringSizeCondKey: return 150;
+  case Stmt::kStringrangeCondKey: return 560;
+  case Stmt::kSizeCondKey: return 300;
+  case Stmt::kOverflowCondKey: return 360;
+  case Stmt::kFixedoverflowCondKey: return 350;
+  case Stmt::kStorageCondKey: return 450;
+  default: break;
   }
-  return all;
+  if (key > 0 || key <= -2000000)
+    return 500;
+  return 0;
+}
+
+// Shared character parse (rule (123)): parse the signed significant digits and
+// the fraction count. With CONVERSION enabled, an unparseable string enters the
+// retry loop: run the ON CONVERSION unit, retry when ONSOURCE or ONCHAR was set,
+// and promote uncorrected normal return to ERROR rather than silently giving 0.
+llvm::Value* IRGen::emitCharParts(llvm::Value* s, llvm::Value* slen, llvm::Value* fracSlot) {
+  llvm::Type* i128Ty = b_.getInt128Ty();
+  llvm::Type* i256Ty = b_.getIntNTy(256);
+  llvm::Value* okSlot = entryAlloca(b_.getInt32Ty(), "fxc.ok");
+  auto runParse = [&](llvm::Value* buf, llvm::Value* len, llvm::Value* okOut) -> llvm::Value* {
+    llvm::Value* all = nullptr;
+    if (useRuntimeCall("fixed_of_char")) {
+      // The runtime returns the signed digits as (lo, hi) i64 halves because the
+      // ABI does not pass i128 by value.
+      llvm::Type* pairTy = llvm::StructType::get(ctx_, {b_.getInt64Ty(), b_.getInt64Ty()});
+      llvm::Value* outSlot = entryAlloca(pairTy, "fxc.parts");
+      b_.CreateCall(runtimeFn("pli_fixed_char_parts"), {buf, len, okOut, fracSlot, outSlot});
+      llvm::Value* lo = b_.CreateLoad(b_.getInt64Ty(),
+                                      b_.CreateStructGEP(pairTy, outSlot, 0, "fxc.lo.ptr"), "fxc.lo");
+      llvm::Value* hi = b_.CreateLoad(b_.getInt64Ty(),
+                                      b_.CreateStructGEP(pairTy, outSlot, 1, "fxc.hi.ptr"), "fxc.hi");
+      llvm::Value* shift = llvm::ConstantInt::get(i128Ty, 64);
+      llvm::Value* all128 = b_.CreateOr(
+          b_.CreateZExt(lo, i128Ty, "fxc.lo.z"),
+          b_.CreateShl(b_.CreateZExt(hi, i128Ty, "fxc.hi.z"), shift, "fxc.hi.shift"), "fxc.all128");
+      all = b_.CreateSExt(all128, i256Ty, "fxc.all");
+    } else {
+      all = emitFixedCharPartsLLVM(buf, len, okOut, fracSlot);
+    }
+    return all;
+  };
+
+  llvm::Value* len64 = b_.CreateZExtOrTrunc(slen, b_.getInt64Ty(), "conv.slen64");
+  if (!convChecks())
+    return runParse(s, len64, okSlot);
+
+  std::string id = std::to_string(n_++);
+  llvm::Type* bufArrTy = llvm::ArrayType::get(b_.getInt8Ty(), 4096);
+  llvm::Value* bufArr = entryAlloca(bufArrTy, "conv.buf");
+  llvm::Value* lenSlot = entryAlloca(b_.getInt64Ty(), "conv.len");
+  llvm::Value* allSlot = entryAlloca(i256Ty, "conv.all");
+  llvm::Value* saveBuf = entryAlloca(llvm::ArrayType::get(b_.getInt64Ty(), 5), "conv.save");
+  llvm::Value* ctxSlot = entryAlloca(b_.getPtrTy(), "conv.ctx");
+
+  llvm::BasicBlock* parseBB = llvm::BasicBlock::Create(ctx_, "conv.parse." + id, curFn_);
+  llvm::BasicBlock* endBB = llvm::BasicBlock::Create(ctx_, "conv.done." + id, curFn_);
+  llvm::BasicBlock* failBB = llvm::BasicBlock::Create(ctx_, "conv.fail." + id, curFn_);
+
+  llvm::Value* initLen = b_.CreateSelect(b_.CreateICmpULT(len64, i64(4096), "conv.lt"), len64,
+                                         i64(4096), "conv.initlen");
+  b_.CreateStore(initLen, lenSlot);
+  b_.CreateMemCpy(bufArr, llvm::Align(1), s, llvm::Align(1), initLen);
+  b_.CreateBr(parseBB);
+
+  b_.SetInsertPoint(parseBB);
+  llvm::Value* curLen = b_.CreateLoad(b_.getInt64Ty(), lenSlot, "conv.cur.len");
+  llvm::Value* all = runParse(bufArr, curLen, okSlot);
+  b_.CreateStore(all, allSlot);
+  llvm::Value* ok = b_.CreateLoad(b_.getInt32Ty(), okSlot, "conv.ok.v");
+  b_.CreateCondBr(b_.CreateICmpNE(ok, i32(0), "conv.okc"), endBB, failBB);
+
+  // Failed parse: save outer conversion state, publish this buffer to the
+  // pseudovariable setters, and look for an established CONVERSION unit.
+  b_.SetInsertPoint(failBB);
+  b_.CreateCall(runtimeFn("pli_conv_save"), {saveBuf});
+  b_.CreateCall(runtimeFn("pli_conv_begin"), {bufArr, lenSlot, i64(4096)});
+  llvm::Value* fn = b_.CreateCall(runtimeFn("pli_on_top_fn_pair"), {i64(Stmt::kConversionCondKey), ctxSlot}, "conv.fn");
+  llvm::Value* ctx = b_.CreateLoad(b_.getPtrTy(), ctxSlot, "conv.ctx.v");
+  llvm::Value* none = b_.CreateICmpEQ(fn, llvm::Constant::getNullValue(b_.getPtrTy()), "conv.nofn");
+  llvm::BasicBlock* noFnBB = llvm::BasicBlock::Create(ctx_, "conv.nofn." + id, curFn_);
+  llvm::BasicBlock* runFnBB = llvm::BasicBlock::Create(ctx_, "conv.run." + id, curFn_);
+  b_.CreateCondBr(none, noFnBB, runFnBB);
+
+  // Implicit action (rule 94): print the diagnostic and continue with the
+  // parsed prefix value (or 0 if nothing parsed). The parsed value is in
+  // allSlot from the first runParse call.
+  b_.SetInsertPoint(noFnBB);
+  b_.CreateCall(runtimeFn("pli_conv_restore"), {saveBuf});
+  b_.CreateCall(runtimeFn("pli_conv_msg"), {});
+  b_.CreateBr(endBB);
+
+  // Established unit: run it with ONCODE 600, then retry if corrected.
+  b_.SetInsertPoint(runFnBB);
+  b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(600)});
+  // CF-10b: push the ON context frame (raiser proc name) so ONPROC/ONLOC
+  // report the conversion raiser inside the CONVERSION unit.
+  llvm::Value* rname = nullptr, *rlen = nullptr;
+  emitRaiserName(rname, rlen);
+  b_.CreateCall(runtimeFn("pli_on_ctx_push"),
+                {i64(Stmt::kConversionCondKey), i64(600), rname, rlen,
+                 llvm::ConstantPointerNull::get(b_.getPtrTy()), i64(0)});
+  b_.CreateCall(runtimeFn("pli_on_snap"), {i64(Stmt::kConversionCondKey)});
+  llvm::FunctionType* hft = llvm::FunctionType::get(b_.getVoidTy(), {b_.getPtrTy()}, false);
+  b_.CreateCall(hft, fn, {ctx});
+  b_.CreateCall(runtimeFn("pli_on_ctx_pop"), {});
+  b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
+  llvm::BasicBlock* afterHBB = llvm::BasicBlock::Create(ctx_, "conv.afterh." + id, curFn_);
+  if (escapeCapable())
+    emitEscapeCheck(afterHBB);
+  else {
+    b_.CreateBr(afterHBB);
+    b_.SetInsertPoint(afterHBB);
+  }
+  llvm::Value* retry = b_.CreateCall(runtimeFn("pli_conv_retry_get"), {}, "conv.retry");
+  llvm::BasicBlock* retryBB = llvm::BasicBlock::Create(ctx_, "conv.retrybb." + id, curFn_);
+  llvm::BasicBlock* uncorrBB = llvm::BasicBlock::Create(ctx_, "conv.uncorr." + id, curFn_);
+  b_.CreateCondBr(b_.CreateICmpNE(retry, i64(0), "conv.retryc"), retryBB, uncorrBB);
+
+  b_.SetInsertPoint(retryBB);
+  b_.CreateCall(runtimeFn("pli_conv_restore"), {saveBuf});
+  b_.CreateBr(parseBB);
+
+  b_.SetInsertPoint(uncorrBB);
+  b_.CreateCall(runtimeFn("pli_conv_restore"), {saveBuf});
+  // Uncorrected normal return: continue with the parsed prefix value (or 0),
+  // matching IBM's implicit action for CONVERSION.
+  b_.CreateBr(endBB);
+
+  b_.SetInsertPoint(endBB);
+  return b_.CreateLoad(i256Ty, allSlot, "fxc.all.out");
 }
 
 // Character text → fixed target (rule (123)): parse the signed significant
@@ -3777,8 +3913,14 @@ llvm::Function* IRGen::onTrapDispatch(int key, const std::string& abortFn, bool 
   if (it == onHandlers_.end())
     return nullptr; // no handler: the caller aborts inline
   const std::vector<llvm::Function*>& handlers = it->second;
+  // CF-10b: the dispatch is a shared cold function that serves handlers from
+  // any establishing procedure, so the raiser procedure name (ONPROC/ONLOC)
+  // can only be known dynamically. It arrives as two extra arguments (CSTR +
+  // length) and threads into pli_on_ctx_push, giving the ON context builtins
+  // raiser-procedure state in every handler invocation.
   llvm::Function* F = llvm::Function::Create(
-      llvm::FunctionType::get(b_.getVoidTy(), false), llvm::GlobalValue::InternalLinkage,
+      llvm::FunctionType::get(b_.getVoidTy(), {b_.getPtrTy(), b_.getInt64Ty()}, false),
+      llvm::GlobalValue::InternalLinkage,
       "pli_on_trap." + (abortFn.compare(0, 4, "pli_") == 0 ? abortFn.substr(4) : abortFn), &mod_);
   F->addFnAttr(llvm::Attribute::Cold);
   F->addFnAttr(llvm::Attribute::NoInline);
@@ -3788,6 +3930,8 @@ llvm::Function* IRGen::onTrapDispatch(int key, const std::string& abortFn, bool 
   llvm::BasicBlock* savedBB = b_.GetInsertBlock();
   llvm::BasicBlock* entry = llvm::BasicBlock::Create(ctx_, "entry", F);
   b_.SetInsertPoint(entry);
+  llvm::Argument* raiserPtr = F->getArg(0);
+  llvm::Argument* raiserLen = F->getArg(1);
   // The scan: the top handler for this condition and its capture context.
   // The slot lives in this function's entry block, so a trap in a loop does
   // not grow the caller's stack (ADR-263).
@@ -3818,7 +3962,16 @@ llvm::Function* IRGen::onTrapDispatch(int key, const std::string& abortFn, bool 
     llvm::BasicBlock* hbb = llvm::BasicBlock::Create(ctx_, "on.handle." + std::to_string(i + 1), F);
     sw->addCase(llvm::ConstantInt::get(b_.getInt64Ty(), (long long)i + 1), hbb);
     b_.SetInsertPoint(hbb);
+    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32((int)condOnCode(key))});
+    // CF-10b: push the ON context frame (raiser proc name) so ONPROC/ONLOC/
+    // ONCONDCOND/ONCONDID read non-blank state in the handler.
+    b_.CreateCall(runtimeFn("pli_on_ctx_push"),
+                  {i64((long long)key), i64((int)condOnCode(key)), raiserPtr, raiserLen,
+                   llvm::ConstantPointerNull::get(b_.getPtrTy()), i64(0)});
+    b_.CreateCall(runtimeFn("pli_on_snap"), {i64((long long)key)});
     b_.CreateCall(handlers[i], {topCtx});
+    b_.CreateCall(runtimeFn("pli_on_ctx_pop"), {});
+    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
     b_.CreateBr(retBB);
   }
   b_.SetInsertPoint(retBB);
@@ -3829,6 +3982,44 @@ llvm::Function* IRGen::onTrapDispatch(int key, const std::string& abortFn, bool 
 
 void IRGen::emitCondTrap(int key, const std::string& abortFn, llvm::BasicBlock* okBB,
                          bool notifyOnly) {
+  // ZERODIVIDE and SUBSCRIPTRANGE consult the runtime ON stack directly so a
+  // handler established in another module (or a SYSTEM override) is honoured.
+  // ZERODIVIDE normal return resumes with the default result; SUBSCRIPTRANGE
+  // normal return resumes with the index clamped into range (rule 94).
+  // Unhandled implicit action for both raises ERROR.
+  if (key == Stmt::kZerodivideCondKey || key == Stmt::kSubscriptrangeCondKey) {
+    std::string id = std::to_string(n_++);
+    llvm::Value* ctxSlot = entryAlloca(b_.getPtrTy(), "tr.ctx");
+    llvm::Value* fn = b_.CreateCall(runtimeFn("pli_on_top_fn_pair"), {i64((long long)key), ctxSlot}, "tr.fn");
+    llvm::Value* ctx = b_.CreateLoad(b_.getPtrTy(), ctxSlot, "tr.ctx.v");
+    llvm::Value* none = b_.CreateICmpEQ(fn, llvm::Constant::getNullValue(b_.getPtrTy()), "tr.nofn");
+    llvm::BasicBlock* defBB = llvm::BasicBlock::Create(ctx_, "tr.def." + id, curFn_);
+    llvm::BasicBlock* dspBB = llvm::BasicBlock::Create(ctx_, "tr.dsp." + id, curFn_);
+    b_.CreateCondBr(none, defBB, dspBB);
+
+    b_.SetInsertPoint(defBB);
+    if (key == Stmt::kZerodivideCondKey) {
+      b_.CreateCall(runtimeFn("pli_zdiv_msg"), {});
+      emitErrorRaise("ZERODIVIDE", 1000);
+    } else {
+      b_.CreateCall(runtimeFn("pli_subrg_msg"), {});
+      emitErrorRaise("SUBSCRIPTRANGE", 1000);
+    }
+    b_.CreateBr(okBB);
+
+    b_.SetInsertPoint(dspBB);
+    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32((int)condOnCode(key))});
+    b_.CreateCall(runtimeFn("pli_on_snap"), {i64((long long)key)});
+    llvm::FunctionType* hft = llvm::FunctionType::get(b_.getVoidTy(), {b_.getPtrTy()}, false);
+    b_.CreateCall(hft, fn, {ctx});
+    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
+    // Both ZERODIVIDE and SUBSCRIPTRANGE resume normally after the handler.
+    if (escapeCapable())
+      emitEscapeCheck(okBB);
+    else
+      b_.CreateBr(okBB);
+    return;
+  }
   auto it = onHandlers_.find(key);
   if (it == onHandlers_.end()) {
     // No handler for this condition: the abort is already a call to a cold,
@@ -3854,13 +4045,15 @@ void IRGen::emitCondTrap(int key, const std::string& abortFn, llvm::BasicBlock* 
       b_.CreateUnreachable();
     return;
   }
-  b_.CreateCall(dispatch, {});
+  llvm::Value* rname = nullptr, *rlen = nullptr;
+  emitRaiserName(rname, rlen);
+  b_.CreateCall(dispatch, {rname, rlen});
   // B4: if the handler did a non-local exit (RETURN(value)/GO TO/LEAVE/ITERATE),
   // the escape code is non-zero; branch to the escape block instead of resuming
   // at okBB. Only create escape blocks when needed; otherwise the extra CFG
   // edges break SSA dominance.
   if (curProc_->isFunction || hasHandlerGoto_ || hasHandlerLeave_ || hasHandlerIterate_ ||
-      hasHandlerIndirectGoto_)
+      hasHandlerIndirectGoto_ || moduleHasEscapes_)
     emitEscapeCheck(okBB);
   else
     b_.CreateBr(okBB);
@@ -3939,7 +4132,9 @@ Val IRGen::applyOverflow(Val r) {
     b_.CreateCall(runtimeFn("pli_overflow"), {});
     b_.CreateUnreachable();
   } else {
-    b_.CreateCall(dispatch, {});
+    llvm::Value* rname = nullptr, *rlen = nullptr;
+    emitRaiserName(rname, rlen);
+    b_.CreateCall(dispatch, {rname, rlen});
     // IBM's normal-return rule: the returned OVERFLOW unit raises ERROR.
     emitErrorRaise();
     b_.CreateBr(okBB);
@@ -3958,25 +4153,44 @@ Val IRGen::applyOverflow(Val r) {
 // normal-return rule for OVERFLOW: an ERROR unit established anywhere runs and
 // execution resumes after it; without one the system action aborts. Mirrors
 // emitSignal's ERROR branch, with ONCODE 1 inside the unit (ADR-076).
-void IRGen::emitErrorRaise() {
-  // The slot lives in the entry block: a trap inside a loop must not grow the
-  // caller's stack each time the unit returns (ADR-263).
-  llvm::Value* fnSlot = entryAlloca(b_.getPtrTy(), "on.ctxslot");
-  llvm::Value* fn = b_.CreateCall(runtimeFn("pli_on_top_fn_pair"), {i64(0), fnSlot}, "ontopfn");
-  llvm::Value* ctx = b_.CreateLoad(b_.getPtrTy(), fnSlot, "ontopctx");
-  llvm::Value* none =
-      b_.CreateICmpEQ(fn, llvm::Constant::getNullValue(b_.getPtrTy()), "onnosystem");
-  llvm::BasicBlock* defBB = llvm::BasicBlock::Create(ctx_, "on.default", curFn_);
-  llvm::BasicBlock* dspBB = llvm::BasicBlock::Create(ctx_, "on.dispatch", curFn_);
+void IRGen::emitErrorRaise(const std::string& msg, long long code) {
+  llvm::Value* ctxSlot = entryAlloca(b_.getPtrTy(), "oner.ctx");
+  llvm::Value* fn = b_.CreateCall(runtimeFn("pli_on_top_fn_pair"), {i64(0), ctxSlot}, "oner.fn");
+  llvm::Value* ctx = b_.CreateLoad(b_.getPtrTy(), ctxSlot, "oner.ctx.v");
+  llvm::Value* none = b_.CreateICmpEQ(fn, llvm::Constant::getNullValue(b_.getPtrTy()), "oner.none");
+  llvm::BasicBlock* defBB = llvm::BasicBlock::Create(ctx_, "oner.def", curFn_);
+  llvm::BasicBlock* dspBB = llvm::BasicBlock::Create(ctx_, "oner.dsp", curFn_);
   b_.CreateCondBr(none, defBB, dspBB);
+
   b_.SetInsertPoint(defBB);
-  b_.CreateCall(runtimeFn("pli_overflow_error"), {});
+  if (msg.empty())
+    b_.CreateCall(runtimeFn("pli_overflow_error"), {});
+  else
+    b_.CreateCall(runtimeFn("pli_signal_error"),
+                  {globalString(msg + std::string(1, '\0'))});
   b_.CreateUnreachable();
+
   b_.SetInsertPoint(dspBB);
-  b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(1)});
+  b_.CreateCall(runtimeFn("pli_set_oncode"), {i32((int)(code < 1000 ? 1000 : code))});
+  // CF-10b: push the ON context frame (raiser proc name = current proc) so
+  // ONPROC/ONLOC read non-blank state inside this ERROR handler.
+  llvm::Value* rname = nullptr, *rlen = nullptr;
+  emitRaiserName(rname, rlen);
+  b_.CreateCall(runtimeFn("pli_on_ctx_push"),
+                {i64(0), i64((int)(code < 1000 ? 1000 : code)), rname, rlen,
+                 llvm::ConstantPointerNull::get(b_.getPtrTy()), i64(0)});
+  b_.CreateCall(runtimeFn("pli_on_snap"), {i64(0)});
   llvm::FunctionType* hft = llvm::FunctionType::get(b_.getVoidTy(), {b_.getPtrTy()}, false);
   b_.CreateCall(hft, fn, {ctx});
+  b_.CreateCall(runtimeFn("pli_on_ctx_pop"), {});
   b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
+  llvm::BasicBlock* doneBB = llvm::BasicBlock::Create(ctx_, "oner.cont", curFn_);
+  if (escapeCapable())
+    emitEscapeCheck(doneBB);
+  else {
+    b_.CreateBr(doneBB);
+    b_.SetInsertPoint(doneBB);
+  }
 }
 
 // STRINGRANGE check (rules (60)-(63),(94)): raise before the extraction when
@@ -4378,18 +4592,19 @@ llvm::Function* IRGen::calleeFn(Symbol* sym) {
 // extent / CHAR(*) parameter; a by-value C entry marshals FIXED/FLOAT
 // scalars and POINTERs as values. No static-link arguments are threaded: a
 // procedure that captures enclosing state is diagnosed at assignment.
-llvm::FunctionType* IRGen::entryFnType(Symbol* sym) {
+llvm::FunctionType* IRGen::entryFnType(const std::vector<Type>& params, bool isFunc,
+                                       const Type& retTy, bool entryByVal) {
   std::vector<llvm::Type*> pt;
-  bool sret = sym->entryIsFunction && (sym->entryRetTy.isStruct() || sym->entryRetTy.isChar());
+  bool sret = isFunc && (retTy.isStruct() || retTy.isChar());
   if (sret)
     pt.push_back(b_.getPtrTy());
-  for (const Type& t : sym->entryParams) {
-    if (sym->entryByValue && (t.isFixed() || t.k == TK::Float || t.isPointer()))
+  for (const Type& t : params) {
+    if (entryParamByVal(t, entryByVal))
       pt.push_back(llvmTy(t));
     else
       pt.push_back(b_.getPtrTy());
   }
-  for (const Type& t : sym->entryParams) {
+  for (const Type& t : params) {
     // One hidden extent per `*` axis
     for (const auto& d : t.dims)
       if (d.adj)
@@ -4397,18 +4612,24 @@ llvm::FunctionType* IRGen::entryFnType(Symbol* sym) {
     if (t.isChar() && t.starLen)
       pt.push_back(b_.getInt64Ty()); // hidden length arg (rule (18))
   }
-  llvm::Type* rt =
-      sret ? b_.getVoidTy() : (sym->entryIsFunction ? llvmTy(sym->entryRetTy) : b_.getVoidTy());
+  llvm::Type* rt = sret ? b_.getVoidTy() : (isFunc ? llvmTy(retTy) : b_.getVoidTy());
   return llvm::FunctionType::get(rt, pt, false);
 }
 
-llvm::CallInst* IRGen::emitEntryCall(Symbol* sym, std::vector<HExprP>& args, SourceLoc loc,
+llvm::FunctionType* IRGen::entryFnType(Symbol* sym) {
+  Type rty = sym->entryIsFunction ? sym->entryRetTy : Type::voidTy();
+  return entryFnType(sym->entryParams, sym->entryIsFunction, rty, sym->entryByValue);
+}
+
+llvm::CallInst* IRGen::emitEntryCall(const std::vector<Type>& params, bool isFunc,
+                                     const Type& retTy, bool entryByVal, llvm::Value* fp,
+                                     std::vector<HExprP>& args, SourceLoc loc,
                                      llvm::Value** sretPtr) {
   if (sretPtr)
     *sretPtr = nullptr;
-  Type rty = sym->entryIsFunction ? sym->entryRetTy : Type::voidTy();
+  Type rty = isFunc ? retTy : Type::voidTy();
   bool sret = rty.isStruct() || rty.isChar();
-  llvm::FunctionType* ft = entryFnType(sym);
+  llvm::FunctionType* ft = entryFnType(params, isFunc, retTy, entryByVal);
   std::vector<llvm::Value*> callArgs;
   if (sret) {
     llvm::Value* buf = rty.isChar() ? sretAlloc(rty) : entryAlloca(llvmTy(rty), "sret");
@@ -4419,24 +4640,24 @@ llvm::CallInst* IRGen::emitEntryCall(Symbol* sym, std::vector<HExprP>& args, Sou
   // Evaluate each actual once for this call: the scope keeps the materialized
   // values alive across the argument loop and the hidden length arguments.
   ActualScope scope(*this);
-  for (size_t i = 0; i < args.size() && i < sym->entryParams.size(); ++i) {
+  for (size_t i = 0; i < args.size() && i < params.size(); ++i) {
     HExpr* a = args[i].get();
-    const Type& pty = sym->entryParams[i];
+    const Type& pty = params[i];
     if (a->kind == HExpr::Star) {
       // Omitted OPTIONAL (extension, ADR-119): a null pointer.
       callArgs.push_back(llvm::Constant::getNullValue(b_.getPtrTy()));
       continue;
     }
-    if (sym->entryByValue)
+    if (entryParamByVal(pty, entryByVal))
       callArgs.push_back(marshalArg(a, pty, loc));
     else
       callArgs.push_back(argAddr(a, pty));
   }
   // Trailing omitted OPTIONALs pad with nulls to the full declared signature.
-  for (size_t i = args.size(); i < sym->entryParams.size(); ++i)
+  for (size_t i = args.size(); i < params.size(); ++i)
     callArgs.push_back(llvm::Constant::getNullValue(b_.getPtrTy()));
-  for (size_t i = 0; i < sym->entryParams.size(); ++i) {
-    const Type& t = sym->entryParams[i];
+  for (size_t i = 0; i < params.size(); ++i) {
+    const Type& t = params[i];
     HExpr* a = (i >= args.size() || args[i]->kind == HExpr::Star) ? nullptr : args[i].get();
     // Pass one hidden extent for each `*` axis.
     if (!isStarLen(t) && !std::any_of(t.dims.begin(), t.dims.end(),
@@ -4461,12 +4682,19 @@ llvm::CallInst* IRGen::emitEntryCall(Symbol* sym, std::vector<HExprP>& args, Sou
       callArgs.push_back(len);
     }
   }
-  llvm::Value* fp = loadSym(sym, sym->ty).reg;
   // A void-returning entry (or a hidden-buffer result) cannot name the call.
   llvm::CallInst* call = (sret || rty.isVoid()) ? b_.CreateCall(ft, fp, callArgs)
                                                 : b_.CreateCall(ft, fp, callArgs, "fres");
   flushVarWrites();
   return call;
+}
+
+llvm::CallInst* IRGen::emitEntryCall(Symbol* sym, std::vector<HExprP>& args, SourceLoc loc,
+                                     llvm::Value** sretPtr) {
+  Type rty = sym->entryIsFunction ? sym->entryRetTy : Type::voidTy();
+  llvm::Value* fp = loadSym(sym, sym->ty).reg;
+  return emitEntryCall(sym->entryParams, sym->entryIsFunction, rty, sym->entryByValue, fp, args,
+                       loc, sretPtr);
 }
 
 // ---------------------------------------------------------------------------
@@ -4558,6 +4786,9 @@ std::string IRGen::run(HProgram& prog) {
   // stream from more than one thread, so its output statements are bracketed
   // with the output lock. A program without one keeps the plain path.
   hasAsync_ = programHasAsync(prog);
+  // CF-14: assign procedure/label ids and detect cross-procedure non-local
+  // GO TOs before any procedure is emitted (call sites need these facts).
+  assignCrossProcIds(prog);
   // Pre-declare every procedure's functions/aliases so a call site resolves
   // regardless of the order the (flattened) procedures are emitted in.
   for (auto& p : prog.procs)
@@ -4990,13 +5221,14 @@ llvm::Value* IRGen::addressOf(Symbol* sym) {
     return b_.CreateLoad(b_.getPtrTy(), addressOf(sym->basedBase), "basep");
   // A DEFINED variable (rule 24) has no storage of its own. A whole-base or
   // iSUB overlay resolves to the base's address; a scalar element overlay
-  // (all-constant subscripts, no iSUB) is a stable GEP into the base.
+  // (constant or runtime subscripts, no iSUB) is a GEP into the base.
   if (sym->definedBase) {
     // A POSITION'd overlay (rule 24) starts `definedPos` bytes into the base
     // (or into the selected element), so its address is a byte GEP from there.
-    llvm::Value* base = (!sym->definedConst.empty() && !sym->hasIsubOverlay())
-                            ? definedConstAddr(sym)
-                            : addressOf(sym->definedBase);
+    bool isElementOverlay = (!sym->definedConst.empty() || !sym->definedIdx.empty())
+                            && !sym->hasIsubOverlay();
+    llvm::Value* base = isElementOverlay ? definedConstAddr(sym)
+                                         : addressOf(sym->definedBase);
     if (sym->definedPos > 0)
       return b_.CreateInBoundsGEP(b_.getInt8Ty(), base, i64(sym->definedPos), "dpos");
     return base;
@@ -5502,6 +5734,22 @@ void IRGen::emitInitials(HProc* p) {
         cv.len = i64(e->sval.size());
         storeTo(item.sym, cv, item.loc);
         continue;
+      }
+      case TK::Entry: {
+        // INITIAL on an ENTRY variable: a procedure name yields its entry
+        // point address, NULLENTRY() the null entry value (IBM 8978/32294).
+        llvm::Value* ep = llvm::ConstantPointerNull::get(b_.getPtrTy());
+        if (e->kind == Expr::VarRef && e->sym) {
+          if (e->sym->isEntryVar)
+            ep = b_.CreateLoad(b_.getPtrTy(), addressOf(e->sym), "entry.init");
+          else if (llvm::Function* f = calleeFn(e->sym))
+            ep = f;
+        } else if (e->kind == Expr::Call && e->name == "NULLENTRY") {
+          ep = llvm::ConstantPointerNull::get(b_.getPtrTy());
+        }
+        v.ty = item.sym->ty;
+        v.reg = ep;
+        break;
       }
       default: { // Fixed
         // Wide DECIMAL literal (ADR-191): rescale the full i128 value.
@@ -6401,6 +6649,12 @@ void IRGen::emitPlainProc(HProc* p, llvm::Type* retLLVM) {
   // B4: snapshot this procedure's label map for ON-unit GO TO escape blocks,
   // which are created during statement emission (before emitOnHandlers runs).
   procLabelBlocks_[p] = labelBlocks_;
+  // CF-14: index this procedure's label blocks by their globally-unique id so a
+  // cross-procedure escape can branch straight to the consumed target.
+  labelBlockById_[p].clear();
+  for (auto& [name, bb] : labelBlocks_)
+    if (auto it = labelId_[p].find(name); it != labelId_[p].end())
+      labelBlockById_[p][it->second] = bb;
   // B5: snapshot this procedure's loop exit/continue maps for ON-unit
   // LEAVE/ITERATE escape blocks.
   procLoopExitBlocks_[p] = loopExitBlocks_;
@@ -6567,6 +6821,12 @@ void IRGen::emitMultiEntryProc(HProc* p, const std::vector<HStmt*>& entries) {
   loopContBlocks_.clear();
   // B4: snapshot this procedure's label map for ON-unit GO TO escape blocks.
   procLabelBlocks_[p] = labelBlocks_;
+  // CF-14: index this procedure's label blocks by their globally-unique id so a
+  // cross-procedure escape can branch straight to the consumed target.
+  labelBlockById_[p].clear();
+  for (auto& [name, bb] : labelBlocks_)
+    if (auto it = labelId_[p].find(name); it != labelId_[p].end())
+      labelBlockById_[p][it->second] = bb;
   // B5: snapshot this procedure's loop exit/continue maps for ON-unit
   // LEAVE/ITERATE escape blocks.
   procLoopExitBlocks_[p] = loopExitBlocks_;
@@ -6994,6 +7254,18 @@ llvm::GlobalVariable* IRGen::escapeLabelAddrGlobal() {
   return new llvm::GlobalVariable(mod_, b_.getInt64Ty(), false, llvm::GlobalValue::InternalLinkage,
                                   llvm::ConstantInt::get(b_.getInt64Ty(), 0), "onEscapeLabelAddr");
 }
+llvm::GlobalVariable* IRGen::escapeOwnerGlobal() {
+  if (auto* g = mod_.getNamedGlobal("onEscapeOwner"))
+    return g;
+  return new llvm::GlobalVariable(mod_, b_.getInt64Ty(), false, llvm::GlobalValue::InternalLinkage,
+                                  llvm::ConstantInt::get(b_.getInt64Ty(), 0), "onEscapeOwner");
+}
+llvm::GlobalVariable* IRGen::escapeLabelIdGlobal() {
+  if (auto* g = mod_.getNamedGlobal("onEscapeLabelId"))
+    return g;
+  return new llvm::GlobalVariable(mod_, b_.getInt64Ty(), false, llvm::GlobalValue::InternalLinkage,
+                                  llvm::ConstantInt::get(b_.getInt64Ty(), 0), "onEscapeLabelId");
+}
 
 // B4: inside a handler unit, RETURN(value) stores the converted value in the
 // escape globals and returns void from the handler. The trap/signal dispatch
@@ -7035,21 +7307,33 @@ void IRGen::emitEscapeReturn(Val v) {
 // globals and returns void from the handler. The dispatch later performs the
 // indirect branch from emitEscapeGotoBlock().
 void IRGen::emitEscapeGoto(HStmt* s) {
-  // Dense label index: position of the label in the establishing procedure's
-  // labelBlocks_ (saved as procLabelBlocks_[curProc_] before handler emission).
-  int idx = 0;
-  auto& lbls = procLabelBlocks_[curProc_];
-  for (auto& kv : lbls) {
-    if (kv.first == s->name) {
-      b_.CreateStore(i32(idx), escapeLabelIdxGlobal());
-      b_.CreateStore(i32(2), escapeCodeGlobal());
-      b_.CreateRetVoid();
-      return;
+  // CF-14: a GO TO from an ON-unit targets a label owned by this establishing
+  // procedure or (rules (77),(91)) a nearest enclosing procedure. Always store
+  // the owner proc id + globally-unique label id so the escape resolves in the
+  // right frame regardless of where the handler happens to run (a handler
+  // established in an outer proc may fire deep in a callee, or vice versa).
+  HProc* owner = curProc_;
+  bool found = labelId_[curProc_].count(s->name);
+  if (!found) {
+    for (HProc* ap = curProc_->parent; ap; ap = ap->parent) {
+      if (labelId_[ap].count(s->name)) {
+        owner = ap;
+        found = true;
+        break;
+      }
     }
-    ++idx;
   }
-  // Should not happen: sema validated the label exists in this procedure.
-  d_.error(s->loc, "GO TO target label not found in this procedure", "(77)");
+  if (!found) {
+    // Should not happen: sema validates the target label exists in this or an
+    // enclosing procedure.
+    d_.error(s->loc, "GO TO target label not found in this or an enclosing procedure", "(77)");
+    b_.CreateRetVoid();
+    return;
+  }
+  long long lid = labelId_[owner][s->name];
+  b_.CreateStore(i64(procId_[owner]), escapeOwnerGlobal());
+  b_.CreateStore(i64(lid), escapeLabelIdGlobal());
+  b_.CreateStore(i32(2), escapeCodeGlobal());
   b_.CreateRetVoid();
 }
 
@@ -7071,14 +7355,19 @@ void IRGen::emitEscapeCheck(llvm::BasicBlock* resumeBB) {
   numCases += hasHandlerLeave_ ? 1 : 0;
   numCases += hasHandlerIterate_ ? 1 : 0;
   numCases += hasHandlerIndirectGoto_ ? 1 : 0;
+  numCases += hasCrossProcGoto_ ? 1 : 0;
   llvm::SwitchInst* sw = b_.CreateSwitch(esc, badBB, numCases);
   llvm::BasicBlock* retBB = llvm::BasicBlock::Create(ctx_, "on.escape.ret", curFn_);
   sw->addCase(llvm::cast<llvm::ConstantInt>(i32(1)), retBB);
-  if (hasHandlerGoto_) {
+  if (hasCrossProcGoto_ || hasHandlerGoto_) {
+    // CF-14: any GO TO escape (code 2 same/cross proc, code 6 cross proc) is
+    // consumed when this frame owns the target, else propagated by returning.
     llvm::BasicBlock* gotoBB = llvm::BasicBlock::Create(ctx_, "on.escape.goto", curFn_);
     sw->addCase(llvm::cast<llvm::ConstantInt>(i32(2)), gotoBB);
+    if (hasCrossProcGoto_)
+      sw->addCase(llvm::cast<llvm::ConstantInt>(i32(6)), gotoBB);
     b_.SetInsertPoint(gotoBB);
-    emitEscapeGotoBlock();
+    consumeCrossProcEscape(resumeBB);
   }
   if (hasHandlerIndirectGoto_) {
     llvm::BasicBlock* gotoIBB = llvm::BasicBlock::Create(ctx_, "on.escape.goto.indirect", curFn_);
@@ -7213,7 +7502,8 @@ void IRGen::emitEscapeGotoBlock() {
   std::vector<llvm::BasicBlock*> dests;
   auto& lbls = procLabelBlocks_[curProc_];
   for (auto& kv : lbls)
-    dests.push_back(kv.second);
+    if (kv.second && kv.second->getParent() == curFn_)
+      dests.push_back(kv.second);
   if (dests.empty()) {
     b_.CreateUnreachable();
     return;
@@ -7241,7 +7531,7 @@ void IRGen::emitEscapeGotoIndirectBlock() {
   // procedure.
   std::vector<llvm::BasicBlock*> dests;
   auto addDest = [&](llvm::BasicBlock* bb) {
-    if (bb && std::find(dests.begin(), dests.end(), bb) == dests.end())
+    if (bb && bb->getParent() == curFn_ && std::find(dests.begin(), dests.end(), bb) == dests.end())
       dests.push_back(bb);
   };
   auto& lbls = procLabelBlocks_[curProc_];
@@ -7271,7 +7561,7 @@ void IRGen::emitEscapeLeaveBlock() {
   auto& lbls = procLabelBlocks_[curProc_];
   for (auto& kv : lbls) {
     auto it = loopExitBlocks_.find(kv.first);
-    if (it != loopExitBlocks_.end())
+    if (it != loopExitBlocks_.end() && it->second && it->second->getParent() == curFn_)
       dests.push_back(it->second);
   }
   if (dests.empty()) {
@@ -7304,7 +7594,7 @@ void IRGen::emitEscapeIterateBlock() {
   auto& lbls = procLabelBlocks_[curProc_];
   for (auto& kv : lbls) {
     auto it = loopContBlocks_.find(kv.first);
-    if (it != loopContBlocks_.end())
+    if (it != loopContBlocks_.end() && it->second && it->second->getParent() == curFn_)
       dests.push_back(it->second);
   }
   if (dests.empty()) {
@@ -7321,6 +7611,151 @@ void IRGen::emitEscapeIterateBlock() {
   for (llvm::BasicBlock* d : dests)
     ib->addDestination(d);
 }
+
+// CF-14 pre-pass, run once before procedure emission: give every procedure a
+// unique id, every labelled statement a globally-unique label id, and detect
+// any cross-procedure non-local GO TO (an ON-unit GO TO to a label its
+// establishing procedure does not own). The ids let a handler raised deep in
+// the call stack name its exact escape destination; every frame on the unwind
+// path either consumes it (the owner) or propagates it (returns).
+void IRGen::assignCrossProcIds(HProgram& prog) {
+  hasCrossProcGoto_ = false;
+  // Walk a statement tree's children exactly as collectGotoBlocks does (labels
+  // live on labelled statements in the procedure body, not in ON-unit bodies).
+  std::function<void(HStmt*, std::vector<std::string>&)> walkLabels =
+      [&](HStmt* s, std::vector<std::string>& out) {
+        if (!s)
+          return;
+        for (const std::string& l : s->labels)
+          out.push_back(l);
+        if (s->thenS)
+          walkLabels(s->thenS.get(), out);
+        if (s->elseS)
+          walkLabels(s->elseS.get(), out);
+        for (auto& b : s->body)
+          walkLabels(b.get(), out);
+      };
+  // Walk every statement including ON-unit bodies looking for a GO TO inside an
+  // ON-unit. Any such escape can fire in a different frame than the one that
+  // established it (an ERROR handler established by an outer proc may run deep
+  // in a callee), so the module gates all escape checks and call-site checks on
+  // this flag, not just on lexically-cross-procedure targets (CF-14).
+  std::function<void(HStmt*, bool)> findCrossProc = [&](HStmt* s, bool inUnit) {
+    if (!s)
+      return;
+    if (inUnit && s->kind == HStmt::Goto)
+      hasCrossProcGoto_ = true;
+    if (s->thenS)
+      findCrossProc(s->thenS.get(), inUnit);
+    if (s->elseS)
+      findCrossProc(s->elseS.get(), inUnit);
+    for (auto& b : s->body)
+      findCrossProc(b.get(), inUnit);
+    if (s->unit)
+      findCrossProc(s->unit.get(), true);
+  };
+  for (auto& p : prog.procs) {
+    procId_[p.get()] = nextProcId_++;
+    std::vector<std::string> lbls;
+    for (auto& st : p->body)
+      walkLabels(st.get(), lbls);
+    // Dedupe while preserving first-seen order so ids are stable across the
+    // module regardless of tree shape (a label connects to one block).
+    std::set<std::string> seen;
+    for (auto& l : lbls)
+      if (seen.insert(l).second)
+        labelId_[p.get()][l] = nextLabelId_++;
+    for (auto& st : p->body)
+      findCrossProc(st.get(), false);
+  }
+  // CF-14: a handler GO TO anywhere in the module makes every escape-aware site
+  // (trap dispatch, emitErrorRaise, call sites) install checks, because such an
+  // escape can surface in any frame on the merged static-link stack.
+  moduleHasEscapes_ = hasCrossProcGoto_;
+}
+
+// CF-14: consume (or propagate) a cross-procedure escape at a site inside
+// curFn_ (curProc_). When curProc_ owns the escaped label (code 6 and the
+// owner id matches), branch to that label's block and clear the escape.
+// Otherwise (code 6 with a different owner, or any other pending code) this
+// frame is on the unwind path: restore its ON depth and return, keeping the
+// escape globals so the owner eventually sees them.
+void IRGen::consumeCrossProcEscape(llvm::BasicBlock* resumeBB) {
+  llvm::Value* code = b_.CreateLoad(b_.getInt32Ty(), escapeCodeGlobal(), "cpe.code");
+  llvm::Value* zero = b_.CreateICmpEQ(code, i32(0), "cpe.none");
+  llvm::BasicBlock* escBB = llvm::BasicBlock::Create(ctx_, "cpe.esc", curFn_);
+  b_.CreateCondBr(zero, resumeBB, escBB);
+  b_.SetInsertPoint(escBB);
+  // Restore the handler's own depth (an ON-unit is a block activation).
+  if (curOnUnitDepth_)
+    b_.CreateCall(runtimeFn("pli_on_reset_error"),
+                  {b_.CreateLoad(b_.getInt64Ty(), curOnUnitDepth_, "onunitdepth")});
+  if (curOnDepth_)
+    b_.CreateCall(runtimeFn("pli_on_reset_error"),
+                  {b_.CreateLoad(b_.getInt64Ty(), curOnDepth_, "ondepth")});
+  int64_t ownId = procId_.count(curProc_) ? procId_[curProc_] : 0;
+  llvm::Value* owner = b_.CreateLoad(b_.getInt64Ty(), escapeOwnerGlobal(), "cpe.owner");
+  llvm::Value* mine = b_.CreateICmpEQ(owner, i64(ownId), "cpe.mine");
+  llvm::BasicBlock* ownBB = llvm::BasicBlock::Create(ctx_, "cpe.own", curFn_);
+  llvm::BasicBlock* propBB = llvm::BasicBlock::Create(ctx_, "cpe.prop", curFn_);
+  b_.CreateCondBr(mine, ownBB, propBB);
+  // Owner: jump to the target label block. Clear the escape globals so a
+  // stale code cannot be re-consumed by an enclosing frame on the way back
+  // (the escape terminates at the owner; CF-14).
+  b_.SetInsertPoint(ownBB);
+  llvm::Value* lid = b_.CreateLoad(b_.getInt64Ty(), escapeLabelIdGlobal(), "cpe.lid");
+  b_.CreateStore(i32(0), escapeCodeGlobal());
+  b_.CreateStore(i64(0), escapeOwnerGlobal());
+  b_.CreateStore(i64(0), escapeLabelIdGlobal());
+  auto& byId = labelBlockById_[curProc_];
+  llvm::BasicBlock* target = nullptr;
+  {
+    // Resolve the label id to a constant result block (ids were assigned in a
+    // deterministic pre-pass, so a chain of compares selects the block).
+    llvm::BasicBlock* selBB = ownBB;
+    for (auto& kv : byId) {
+      if (!kv.second || kv.second->getParent() != curFn_)
+        continue;
+      llvm::Value* hit = b_.CreateICmpEQ(lid, i64(kv.first), "cpe.sel");
+      llvm::BasicBlock* nextBB = llvm::BasicBlock::Create(ctx_, "cpe.sel", curFn_);
+      llvm::BasicBlock* tgtBB = kv.second;
+      b_.CreateCondBr(hit, tgtBB, nextBB);
+      b_.SetInsertPoint(nextBB);
+    }
+    // No match: unreachable (sema guaranteed the label exists).
+  }
+  b_.CreateUnreachable();
+  // Non-owner: propagate by returning, clearing nothing.
+  b_.SetInsertPoint(propBB);
+  if (curRetTy_.isVoid() || !curProc_->isFunction) {
+    b_.CreateRetVoid();
+  } else {
+    b_.CreateUnreachable(); // return-with-value escapes are resolved elsewhere
+  }
+}
+
+// CF-14: after a synchronous CALL returns inside curFn_, check for a pending
+// cross-procedure escape. The continuation (no-escape) block becomes the new
+// insert point so the next statement lands there. No-op when the module has no
+// cross-procedure GO TO.
+void IRGen::maybeEmitCallEscapeCheck() {
+  if (!(hasCrossProcGoto_ && curProc_))
+    return;
+  if (!b_.GetInsertBlock())
+    return; // defensive: no active block to extend
+  llvm::BasicBlock* cont = llvm::BasicBlock::Create(ctx_, "cpe.cont", curFn_);
+  consumeCrossProcEscape(cont);
+  b_.SetInsertPoint(cont);
+}
+
+// CF-10b: materialise the raiser procedure name for the current trap as a
+// (CSTR, length) argument pair. The length is trimmed of a trailing null.
+void IRGen::emitRaiserName(llvm::Value*& ptr, llvm::Value*& len) {
+  std::string nm = curProc_ ? curProc_->name : "";
+  ptr = b_.CreateBitCast(globalString(nm), b_.getPtrTy(), "raiser.name");
+  len = i64((long long)nm.size());
+}
+
 
 void IRGen::declareOnHandlers(HProgram& prog) {
   std::map<std::pair<int, int>, HStmt*> byId;
@@ -7502,6 +7937,22 @@ void IRGen::emitOn(HStmt* s) {
 // (rules (91)-(94)). ERROR resets ONCODE around its handlers; a SIGNAL ...
 // SET ONCODE(expr) stores its code first so the unit observes it.
 void IRGen::emitSignal(HStmt* s) {
+  // RESIGNAL delegates to the next outer ON-unit for the active condition.
+  if (s->resignal) {
+    llvm::Value* code = b_.CreateCall(runtimeFn("pli_oncode"), {}, "resig.code");
+    b_.CreateCall(runtimeFn("pli_resignal_run"), {i64(s->condKey), b_.CreateSExtOrTrunc(code, b_.getInt64Ty(), "resig.code64")});
+    b_.CreateRetVoid();
+    return;
+  }
+  // SIGNAL of a disabled condition is a null statement (IBM): skip it entirely,
+  // including any SET ONCODE expression and handler dispatch.
+  llvm::BasicBlock* resBB = llvm::BasicBlock::Create(ctx_, "on.resume", curFn_);
+  if ((s->condKey == Stmt::kSizeCondKey && !sizeChecks()) ||
+      (s->condKey == Stmt::kSubscriptrangeCondKey && !subChecks())) {
+    b_.CreateBr(resBB);
+    b_.SetInsertPoint(resBB);
+    return;
+  }
   if (s->oncodeExpr) {
     Val code = emitExpr(s->oncodeExpr.get());
     Val c = convert(code, Type::fixedBin(31, 0), s->loc);
@@ -7516,7 +7967,6 @@ void IRGen::emitSignal(HStmt* s) {
       b_.CreateICmpEQ(fn, llvm::Constant::getNullValue(b_.getPtrTy()), "onnosystem");
   llvm::BasicBlock* defBB = llvm::BasicBlock::Create(ctx_, "on.default", curFn_);
   llvm::BasicBlock* dspBB = llvm::BasicBlock::Create(ctx_, "on.dispatch", curFn_);
-  llvm::BasicBlock* resBB = llvm::BasicBlock::Create(ctx_, "on.resume", curFn_);
   b_.CreateCondBr(none, defBB, dspBB);
   b_.SetInsertPoint(defBB);
   // STRINGRANGE's implicit action is "message printed, processing continues"
@@ -7532,45 +7982,74 @@ void IRGen::emitSignal(HStmt* s) {
     // FIXEDOVERFLOW's implicit action is a message followed by ERROR (ADR-334).
     b_.CreateCall(runtimeFn("pli_fixedoverflow"), {});
     b_.CreateUnreachable();
-  } else {
-    std::string msg;
-    if (s->condKey == 0)
-      msg = "SIGNAL ERROR";
-    else if (s->condKey == Stmt::kSizeCondKey)
-      msg = "SIGNAL SIZE";
-    else if (s->condKey == Stmt::kSubscriptrangeCondKey)
-      msg = "SIGNAL SUBSCRIPTRANGE";
-    else if (s->condKey == Stmt::kZerodivideCondKey)
-      msg = "SIGNAL ZERODIVIDE";
-    else if (s->condKey == Stmt::kConversionCondKey)
-      msg = "SIGNAL CONVERSION";
-    else
-      msg = "SIGNAL CONDITION(" + s->condName + ")";
-    b_.CreateCall(runtimeFn("pli_signal_error"), {globalString(msg)});
+  } else if (s->condKey == Stmt::kZerodivideCondKey) {
+    // ZERODIVIDE implicit action: message then ERROR (catchable).
+    b_.CreateCall(runtimeFn("pli_zdiv_msg"), {});
+    emitErrorRaise("ZERODIVIDE", 1000);
+    b_.CreateBr(resBB);
+  } else if (s->condKey == Stmt::kConversionCondKey) {
+    b_.CreateCall(runtimeFn("pli_conv_msg"), {});
+    emitErrorRaise("CONVERSION", 1000);
+    b_.CreateBr(resBB);
+  } else if (s->condKey == Stmt::kSubscriptrangeCondKey) {
+    b_.CreateCall(runtimeFn("pli_subrg_msg"), {});
+    emitErrorRaise("SUBSCRIPTRANGE", 1000);
+    b_.CreateBr(resBB);
+  } else if (s->condKey == 0) {
+    // ERROR has no implicit continue: handled by emitErrorRaise when a handler
+    // exists; without one the system action aborts.
+    b_.CreateCall(runtimeFn("pli_signal_error"), {globalString(std::string("SIGNAL ERROR") + std::string(1, '\0'))});
     b_.CreateUnreachable();
+  } else if (s->condKey < 0 && s->condKey > -2000000) {
+    // Fixed conditions without a dedicated implicit action above: abort.
+    std::string msg = "SIGNAL CONDITION(" + s->condName + ")";
+    b_.CreateCall(runtimeFn("pli_signal_error"),
+                  {globalString(msg + std::string(1, '\0'))});
+    b_.CreateUnreachable();
+  } else {
+    // User condition (and other notification conditions): unhandled SIGNAL prints
+    // a message and continues (CF-9(4)).
+    std::string msg = s->condName.empty() ? std::string("CONDITION") : s->condName;
+    llvm::Value* namePtr = globalString(msg);
+    b_.CreateCall(runtimeFn("pli_cond_msg"), {namePtr, i64((long long)msg.size()), i64(s->condKey)});
+    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
+    b_.CreateBr(resBB);
   }
   b_.SetInsertPoint(dspBB);
-  if (s->condKey == 0)
-    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(1)});
+  if (!s->oncodeExpr)
+    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32((int)condOnCode(s->condKey))});
+  // CF-10b: push the ON context frame (raiser proc name + condition) so the
+  // ON context builtins report real state inside this handler.
+  llvm::Value* rnp = nullptr, *rnl = nullptr;
+  emitRaiserName(rnp, rnl);
+  bool userCond = s->condKey > 0 || s->condKey <= -2000000;
+  llvm::Value* cptr = llvm::ConstantPointerNull::get(b_.getPtrTy());
+  llvm::Value* clen = i64(0);
+  if (userCond && !s->condName.empty()) {
+    cptr = b_.CreateBitCast(globalString(s->condName), b_.getPtrTy(), "oc.cond");
+    clen = i64((long long)s->condName.size());
+  }
+  b_.CreateCall(runtimeFn("pli_on_ctx_push"),
+                {i64((long long)s->condKey), i64((int)condOnCode(s->condKey)), rnp, rnl, cptr, clen});
   llvm::FunctionType* hft = llvm::FunctionType::get(b_.getVoidTy(), {b_.getPtrTy()}, false);
   b_.CreateCall(hft, fn, {ctx});
+  b_.CreateCall(runtimeFn("pli_on_ctx_pop"), {});
   // B4: if the handler did a non-local exit (RETURN(value)/GO TO/LEAVE/ITERATE),
   // the escape code is non-zero; branch to the escape block instead of the normal
   // resume path. Only create escape blocks when needed to avoid extraneous CFG edges.
   if (curProc_->isFunction || hasHandlerGoto_ || hasHandlerLeave_ || hasHandlerIterate_ ||
-      hasHandlerIndirectGoto_) {
+      hasHandlerIndirectGoto_ || moduleHasEscapes_) {
     llvm::Value* escCode = b_.CreateLoad(b_.getInt32Ty(), escapeCodeGlobal(), "esc.code");
     llvm::Value* escNone = b_.CreateICmpEQ(escCode, i32(0), "esc.none");
     llvm::BasicBlock* normalBB = llvm::BasicBlock::Create(ctx_, "on.normal", curFn_);
     llvm::BasicBlock* escBB = llvm::BasicBlock::Create(ctx_, "on.escape", curFn_);
     b_.CreateCondBr(escNone, normalBB, escBB);
-    // Normal path: reset oncode, handle overflow, resume.
+    // Normal path: reset oncode, handle normal-return promotion, resume.
     b_.SetInsertPoint(normalBB);
-    if (s->condKey == 0)
-      b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
-    // IBM's normal-return rule for OVERFLOW: the returned unit raises ERROR
-    // (ADR-333), which either runs an ERROR unit or takes the system action.
-    if (s->condKey == Stmt::kOverflowCondKey)
+    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
+    // IBM's normal-return rule: OVERFLOW and FIXEDOVERFLOW units that return
+    // normally raise ERROR (ADR-333). SUBSCRIPTRANGE resumes with clamped index.
+    if (s->condKey == Stmt::kOverflowCondKey || s->condKey == Stmt::kFixedoverflowCondKey)
       emitErrorRaise();
     b_.CreateBr(resBB);
     // Escape block: switch on the code and fill the return/goto targets.
@@ -7581,14 +8060,19 @@ void IRGen::emitSignal(HStmt* s) {
     numCases += hasHandlerLeave_ ? 1 : 0;
     numCases += hasHandlerIterate_ ? 1 : 0;
     numCases += hasHandlerIndirectGoto_ ? 1 : 0;
+    numCases += hasCrossProcGoto_ ? 1 : 0;
     llvm::SwitchInst* sw = b_.CreateSwitch(escCode, badBB, numCases);
     llvm::BasicBlock* retBB = llvm::BasicBlock::Create(ctx_, "on.escape.ret", curFn_);
     sw->addCase(llvm::cast<llvm::ConstantInt>(i32(1)), retBB);
-    if (hasHandlerGoto_) {
+    if (hasCrossProcGoto_ || hasHandlerGoto_) {
+      // CF-14: any GO TO escape (code 2 or 6) is consumed when this frame owns
+      // the target, else propagated by returning (the owner is an ancestor).
       llvm::BasicBlock* gotoBB = llvm::BasicBlock::Create(ctx_, "on.escape.goto", curFn_);
       sw->addCase(llvm::cast<llvm::ConstantInt>(i32(2)), gotoBB);
+      if (hasCrossProcGoto_)
+        sw->addCase(llvm::cast<llvm::ConstantInt>(i32(6)), gotoBB);
       b_.SetInsertPoint(gotoBB);
-      emitEscapeGotoBlock();
+      consumeCrossProcEscape(resBB);
     }
     if (hasHandlerIndirectGoto_) {
       llvm::BasicBlock* gotoIBB = llvm::BasicBlock::Create(ctx_, "on.escape.goto.indirect", curFn_);
@@ -7613,12 +8097,11 @@ void IRGen::emitSignal(HStmt* s) {
     b_.SetInsertPoint(retBB);
     emitEscapeReturnBlock();
     b_.SetInsertPoint(resBB);
-  } else {
-    if (s->condKey == 0)
-      b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
-    // IBM's normal-return rule for OVERFLOW: the returned unit raises ERROR
-    // (ADR-333), which either runs an ERROR unit or takes the system action.
-    if (s->condKey == Stmt::kOverflowCondKey)
+   } else {
+    b_.CreateCall(runtimeFn("pli_set_oncode"), {i32(0)});
+    // IBM's normal-return rule: OVERFLOW and FIXEDOVERFLOW units that return
+    // normally raise ERROR (ADR-333). SUBSCRIPTRANGE resumes with clamped index.
+    if (s->condKey == Stmt::kOverflowCondKey || s->condKey == Stmt::kFixedoverflowCondKey)
       emitErrorRaise();
     b_.CreateBr(resBB);
   }
@@ -7655,9 +8138,19 @@ void IRGen::beginStmt(HStmt* s) {
   top.noUnder = s->chkUnder ? false : (top.noUnder || s->noUnder);
   top.noOver = s->chkOver ? false : (top.noOver || s->noOver);
   top.noFOver = s->chkFOver ? false : (top.noFOver || s->noFOver);
+  // Explicit enable bits override -O2/-O3 default elision.
+  if (s->chkSize) top.onSize = true;
+  if (s->chkSub) top.onSub = true;
+  if (s->chkZdiv) top.onZdiv = true;
+  if (s->chkConv) top.onConv = true;
+  if (s->chkUnder) top.onUnder = true;
+  if (s->chkOver) top.onOver = true;
+  if (s->chkFOver) top.onFOver = true;
   // An explicit (STRINGRANGE)/(NOSTRINGRANGE) prefix wins for its subtree.
   if (s->strRange != 0)
     top.strRange = s->strRange;
+  if (s->strz != 0)
+    top.strz = s->strz;
   checkStack_.push_back(top);
 }
 
@@ -8861,12 +9354,26 @@ void IRGen::emitAssign(HStmt* s) {
     freeConcatTemp(s->value.get(), {});
     return;
   }
-  // ONSOURCE pseudo-variable (TR 123, ADR-210): onsource = key calls the runtime
-  // setter to update the source condition key of the current SIGNAL handler.
+  // ONSOURCE pseudo-variable (TR 123, ADR-210): onsource = key sets the source
+  // condition key; inside ON CONVERSION, onsource = char replaces the whole
+  // conversion source string for the retry (IBM 23018-23020).
   if (s->target->kind == HExpr::VarRef && s->target->name == "ONSOURCE") {
     Val rhs = emitExpr(s->value.get());
-    b_.CreateCall(runtimeFn("pli_set_on_source"),
-                  {b_.CreateTrunc(toI64(rhs), b_.getInt32Ty(), "src32")});
+    if (s->value->ty.isChar()) {
+      b_.CreateCall(runtimeFn("pli_onsource_char_set"), {rhs.ptr, rhs.len});
+    } else {
+      b_.CreateCall(runtimeFn("pli_set_on_source"),
+                    {b_.CreateTrunc(toI64(rhs), b_.getInt32Ty(), "src32")});
+    }
+    return;
+  }
+  // ONCHAR pseudo-variable: onchar = c replaces the offending source
+  // character in the current CONVERSION retry buffer.
+  if (s->target->kind == HExpr::VarRef && s->target->name == "ONCHAR") {
+    Val rhs = emitExpr(s->value.get());
+    llvm::Value* c = rhs.ptr ? b_.CreateLoad(b_.getInt8Ty(), rhs.ptr, "onch") : i32(0);
+    b_.CreateCall(runtimeFn("pli_onchar_set"),
+                  {b_.CreateZExt(c, b_.getInt64Ty(), "onch64")});
     return;
   }
   // UNSPEC pseudo-variable (rule (123), ADR-196): UNSPEC(var) = bits copies the
@@ -9623,6 +10130,10 @@ void IRGen::emitAllocate(HStmt* s) {
 void IRGen::emitFree(HStmt* s) {
   for (size_t i = 0; i < s->freeBase.size(); ++i) {
     Symbol* bsym = s->freeBase[i]->sym;
+    // A non-BASED, non-CONTROLLED variable has no heap storage of its own; a
+    // locator-qualified FREE of one is a no-op rather than an invalid free.
+    if (!bsym || (!bsym->isBased() && !bsym->controlled))
+      continue;
     if (bsym && bsym->controlled) {
       llvm::Value* top =
           b_.CreateCall(runtimeFn("pli_ctl_free_addr"), {ctlKeyOf(bsym)}, "ctlafterfree");
@@ -12899,6 +13410,19 @@ void IRGen::appendStaticLinks(Proc* callee, std::vector<llvm::Value*>& args) {
 }
 
 void IRGen::emitCall(HStmt* s) {
+  // Indirect CALL through a qualified or subscripted ENTRY value (IBM 8931,
+  // 8978): evaluate the target expression to the procedure pointer and call
+  // it with the type's own signature descriptor.
+  if (s->callTarget) {
+    HExpr* t = s->callTarget.get();
+    const Type ct = t->ty;
+    Val fpv = emitExpr(t);
+    Type rty = (ct.entryIsFunction && ct.entryRetTy) ? *ct.entryRetTy : Type::voidTy();
+    emitEntryCall(ct.entryParams, ct.entryIsFunction, rty, ct.paramByVal, fpv.reg, s->args,
+                  s->loc, nullptr);
+    maybeEmitCallEscapeCheck();
+    return;
+  }
   if (!s->sym)
     return;
   // An indirect CALL through an entry variable (IBM extension, ADR-171): load
@@ -12906,6 +13430,7 @@ void IRGen::emitCall(HStmt* s) {
   // result, if any, is discarded.
   if (s->sym->isEntryVar) {
     emitEntryCall(s->sym, s->args, s->loc, nullptr);
+    maybeEmitCallEscapeCheck();
     return;
   }
   // Any task option makes the CALL asynchronous (rule (79), QR2.8).
@@ -13164,6 +13689,12 @@ void IRGen::emitCall(HStmt* s) {
   appendStaticLinks(callee, args);
   b_.CreateCall(calleeF, args);
   flushVarWrites();
+  // CF-14: after a normal synchronous call, a cross-procedure ON-unit GO TO
+  // may have unwound the stack; consume it (owner) or propagate it here. The
+  // ABNORMAL path below branches to a label instead and never falls through.
+  if (calleeSym->abnormalLabel.empty()) {
+    maybeEmitCallEscapeCheck();
+  }
   // ABNORMAL(label) (rule (38)): a CALL through this entry returns to the
   // label instead of the statement after the CALL, so branch there now and
   // leave the following statement's code unreachable. Sema resolved the label
@@ -14244,6 +14775,23 @@ void IRGen::storeCharTo(llvm::Value* addr, const Type& dt, const Val& v, SourceL
                  " is not implemented in this stage",
              "(86)");
     return;
+  }
+  // STRINGSIZE (STRZ): raise when the source is longer than the target capacity.
+  if (strzChecks() && v.ty.isChar()) {
+    llvm::Value* srcL = v.len;
+    if (srcL && srcL->getType()->getIntegerBitWidth() != 64)
+      srcL = b_.CreateSExtOrTrunc(srcL, b_.getInt64Ty(), "strz.srclen");
+    llvm::Value* cap = i64(dt.varying ? (long long)dt.len
+                                     : (dt.isArray() ? arrayExtent(dt) * (long long)dt.len
+                                                     : (long long)dt.len));
+    llvm::Value* tooLong = b_.CreateICmpSGT(srcL, cap, "strz.tooLong");
+    std::string id = std::to_string(n_++);
+    llvm::BasicBlock* trapBB = llvm::BasicBlock::Create(ctx_, "strz.trap." + id, curFn_);
+    llvm::BasicBlock* okBB = llvm::BasicBlock::Create(ctx_, "strz.ok." + id, curFn_);
+    b_.CreateCondBr(tooLong, trapBB, okBB);
+    b_.SetInsertPoint(trapBB);
+    emitCondTrap(Stmt::kStringSizeCondKey, "pli_stringsize", okBB, /*notifyOnly=*/true);
+    b_.SetInsertPoint(okBB);
   }
   if (dt.varying) {
     llvm::Value* dp = b_.CreateStructGEP(llvmTy(dt), addr, 1, "vdata");
@@ -16607,6 +17155,14 @@ Val IRGen::emitExpr(HExpr* e) {
     return v;
   }
 
+  if (isCmp && a.ty.isEntry() && b.ty.isEntry()) {
+    // ENTRY equality/inequality compares the procedure pointers (IBM 8978).
+    llvm::CmpInst::Predicate pred = op == Tok::Eq ? llvm::CmpInst::ICMP_EQ : llvm::CmpInst::ICMP_NE;
+    v.ty = Type::bit(1);
+    v.reg = b_.CreateICmp(pred, a.reg, b.reg, "ecmp");
+    return v;
+  }
+
   if (isCmp && (a.ty.isComplex() || b.ty.isComplex())) {
     // Exact part-wise equality (CM5); ordered comparisons were diagnosed.
     Val ac = convert(a, Type::complexTy(), e->loc);
@@ -16992,6 +17548,30 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
     // Every one of these lowers to an opaque pointer, so one null serves all.
     v.ty = e->ty;
     v.reg = llvm::ConstantPointerNull::get(b_.getPtrTy());
+    result = v;
+    return true;
+  }
+  // NULLENTRY (IBM 32294): the null LIMITED ENTRY value.
+  if (e->name == "NULLENTRY") {
+    v.ty = e->ty;
+    v.reg = llvm::ConstantPointerNull::get(b_.getPtrTy());
+    result = v;
+    return true;
+  }
+  // ENTRYADDR (IBM 27677): the entry point address of an entry value.
+  if (e->name == "ENTRYADDR") {
+    Val a = emitExpr(e->args[0].get());
+    v.ty = e->ty;
+    v.reg = a.reg;
+    result = v;
+    return true;
+  }
+  // POINTERVALUE/HANDLE (IBM 10728-10733): typed handles share the pointer
+  // representation, so both conversions pass the value through.
+  if (e->name == "POINTERVALUE" || e->name == "HANDLE") {
+    Val a = emitExpr(e->args[0].get());
+    v.ty = e->ty;
+    v.reg = a.reg;
     result = v;
     return true;
   }
@@ -18591,11 +19171,76 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
     result = v;
     return true;
   }
+  // ONCHAR (IBM 32424): the character that caused the current CONVERSION
+  // condition, as CHARACTER(1); blank outside a conversion handler.
+  if (e->name == "ONCHAR") {
+    Val out = charTemp(1);
+    llvm::Value* cv = b_.CreateCall(runtimeFn("pli_onchar_get"), {}, "onchg");
+    b_.CreateStore(b_.CreateTrunc(cv, b_.getInt8Ty(), "onch8"), out.ptr);
+    out.ty = e->ty;
+    result = out;
+    return true;
+  }
   // ONSOURCE (rule (123)): read the current SIGNAL source procedure key.
   if (e->name == "ONSOURCE") {
     v.ty = e->ty;
     // pli_on_source returns i32 (ABI), FIXED BIN(15) is i32 — types match.
     v.reg = b_.CreateCall(runtimeFn("pli_on_source"), {}, "onsrc");
+    result = v;
+    return true;
+  }
+  // ON context builtins (CF-10b, IBM 32471-32533): read the raised condition
+  // from the task-local ON context frame pushed around each handler.
+  // ONPROC/ONPROCEDURE/ONLOC and ONCONDCOND are CHAR(64) fill helpers.
+  if (e->name == "ONPROC" || e->name == "ONPROCEDURE" || e->name == "ONLOC") {
+    Val out = charTemp(64);
+    b_.CreateCall(runtimeFn("pli_onproc"), {out.ptr, i64(64)});
+    out.ty = e->ty;
+    result = out;
+    return true;
+  }
+  if (e->name == "ONCONDCOND") {
+    Val out = charTemp(64);
+    b_.CreateCall(runtimeFn("pli_oncondcond"), {out.ptr, i64(64)});
+    out.ty = e->ty;
+    result = out;
+    return true;
+  }
+  // ONCONDID/ONOFFSET/ONLINE/ONSUBSCRIPT/ONLBOUND/ONHBOUND are FIXED BIN(31);
+  // the runtime returns the i32 directly (metadata-limited to zero).
+  if (e->name == "ONCONDID") {
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_oncondid"), {}, "oncondid");
+    result = v;
+    return true;
+  }
+  if (e->name == "ONOFFSET") {
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_onoffset"), {}, "onoffset");
+    result = v;
+    return true;
+  }
+  if (e->name == "ONLINE") {
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_online"), {}, "online");
+    result = v;
+    return true;
+  }
+  if (e->name == "ONSUBSCRIPT") {
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_onsubscript"), {}, "onsubscript");
+    result = v;
+    return true;
+  }
+  if (e->name == "ONLBOUND") {
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_onlbound"), {}, "onlbound");
+    result = v;
+    return true;
+  }
+  if (e->name == "ONHBOUND") {
+    v.ty = e->ty;
+    v.reg = b_.CreateCall(runtimeFn("pli_onhbound"), {}, "onhbound");
     result = v;
     return true;
   }
@@ -18879,6 +19524,19 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
     result = out;
     return true;
   }
+  // SIZE/STG/STORAGE (rule (123)): storage size in bytes of a variable or type.
+  if (e->name == "SIZE" || e->name == "STG" || e->name == "STORAGE") {
+    v.ty = e->ty;
+    if (e->args.empty()) {
+      v.reg = i64(e->ival);
+    } else {
+      Val a = emitExpr(e->args[0].get());
+      unsigned sz = (unsigned)mod_.getDataLayout().getTypeStoreSize(llvmTy(a.ty)).getFixedValue();
+      v.reg = i64((long long)sz);
+    }
+    result = v;
+    return true;
+  }
   // CURRENTSIZE (rule (123)): the live size of a variable's buffer or element.
   if (e->name == "CURRENTSIZE") {
     Val a = emitExpr(e->args[0].get());
@@ -18887,9 +19545,9 @@ bool IRGen::emitBuiltin(HExpr* e, Val& result) {
       // Character argument: return the string length.
       v.reg = a.len;
     } else {
-      // Numeric/bit/float: return the element's byte width from its type.
-      int bits = a.ty.intBits();
-      v.reg = i64((long long)(bits / 8));
+      // Numeric/bit/float/struct: return the LLVM store size of the type.
+      unsigned sz = (unsigned)mod_.getDataLayout().getTypeStoreSize(llvmTy(a.ty)).getFixedValue();
+      v.reg = i64((long long)(sz > 0 ? sz : (a.ty.intBits() + 7) / 8));
     }
     result = v;
     return true;

@@ -15335,3 +15335,52 @@ The next link exposed two more instances of the same target-propagation error. T
 **Consequences.** Default-off optimized IR is byte-identical to the pre-ADR compiler. With the flag on, the driver build fuses both producer loop pairs in the witness (`a`/`b` and `b`/`c`), leaving one producer vector body and the separate reduction loop; the reduction is rejected for different trip counts. The witness (outer iteration raised to 4000, so the unfused driver build stays above 50 ms) improves from about 111.7 ms to 75.9 ms. Across the 44-benchmark corpus at `-O2`, all outputs match, geometric-mean on/off time is 0.989x, and machine code (`__text`) changes by at most 144 bytes; only the witness and `proc_calls` improve beyond noise. `tests/driver/loop_fusion.sh` covers LTO rejection, a changed optimized IR with the flag, output parity with and without forced SIZE/SUBSCRIPTRANGE checks, and matching trap status. Results are in `OPTIMIZATION-BASELINE.md` §18.3.
 
 **Rejected.** Enabling fusion by default was rejected because the corpus shows no general win and LLVM's profitability filter is not a cost model. Threading the flag through `emitLTOObject` and independently verifying that the final lld-linked binary fuses loops was not done; rejecting the combination keeps the experimental flag honest.
+## ADR-420 — Ut compiler-issues condition semantics and prefix-check fixes
+
+**Context.** Ut regression tests exposed disabled-condition SIGNAL, unhandled user
+CONDITION, SUBRG/ERROR normal-return, ZDIV/CONV implicit actions, STRZ prefix
+trapping, RESIGNAL, non-based locator access, and SIZE/STG/STORAGE sizing gaps.
+
+**Decision.** Implement the documented semantics: disabled SIZE/SUBRG SIGNAL is a
+null statement; unhandled user CONDITION prints and continues; ZDIV/CONV implicit
+actions print then raise ERROR; SUBRG/ERROR normal return raises ERROR; IBM
+ONCODE codes are used and ONCODE() returns 0 outside an ON unit; RESIGNAL
+delegates to the outer ON-unit; (SIZE)/(SUBRG)/(STRZ) prefixes explicitly
+enable checks; STRZ raises STRINGSIZE on overflow; SIZE/STG/STORAGE/CURRENTSIZE
+use LLVM DataLayout store sizes; non-based variables may be accessed through
+locators and ALLOCATE/FREE may use locators.
+
+**Consequences.** All 20 Ut regression tests and smoke pass. Existing smoke
+expectations updated to IBM reference behavior.
+
+## ADR-421 — ON context builtins and cross-procedure GO TO escape
+
+**Context.** CF-10b requires ONPROC/ONPROCEDURE/ONLOC to return the raiser
+procedure name inside an ON unit (blanks outside), ONCONDCOND to return the
+condition name for user conditions, ONCONDID/ONCODE to return the runtime
+ONCODE, and ONCHAR/ONSOURCE pseudovariables to allow correction of CONVERSION
+source text. CF-14 requires cross-procedure (non-local) GO TO from an ON unit
+to unwind to a label in an ancestor procedure.
+
+**Decision.** Implement a task-local ON context frame stack
+(`pli_on_ctx_push`/`pli_on_ctx_pop`) separate from the condition handler stack.
+The frame stores: condition key, ONCODE, raiser procedure name (CHAR(64)
+blank-padded), condition name (CHAR(64), blank for fixed conditions). Push on
+every handler invocation (emitCondTrap, emitSignal, emitErrorRaise, CONVERSION
+retry loop), pop on return. ONPROC/ONLOC read the raiser name; ONCONDCOND
+reads the condition name for user conditions (key>0 or key<=-2000000); ONCHAR
+returns ' ' (32) outside conversion context.
+
+For cross-procedure GO TO: each procedure gets a unique proc-id at emit time;
+each label gets a globally-unique label-id. A GO TO from an ON unit sets
+`@onEscapeCode`=2 (or 6 for cross-proc), `@onEscapeOwner`=target proc-id,
+`@onEscapeLabelId`=target label-id. The handler return checks these globals;
+if the current procedure owns the target, branch to the label; else return to
+propagate. Call sites after synchronous CALLs check for cross-proc escape via
+`maybeEmitCallEscapeCheck` when `hasCrossProcGoto_` is set. On owner consume,
+clear the three escape globals to prevent double-consumption.
+
+**Consequences.** ON context builtins report correct state in all handler
+invocations (verified by Ut `on_context_builtins.pli`). Cross-procedure GO TO
+from ON units works (verified by Ut `nest_goto.pli`, `on_goto_enclosing_proc.pli`).
+All smoke and targeted regression tests pass.

@@ -287,7 +287,10 @@ HStmtP lowerStmt(const Stmt* s, const Proc* owner) {
   h->lineCount = lowerExpr(s->lineCount.get());
   h->condName = s->condName;
   h->condKey = s->condKey;
+  h->nonLocalGoto = s->nonLocalGoto;
+  h->gotoLabelId = s->gotoLabelId;
   h->snap = s->snap;
+  h->resignal = s->resignal;
   h->isSystem = s->isSystem;
   h->onIndex = s->onIndex;
   h->onCaps = s->onCaps;
@@ -380,6 +383,7 @@ HStmtP lowerStmt(const Stmt* s, const Proc* owner) {
   }
 
   h->target = lowerExpr(s->target.get());
+  h->callTarget = lowerExpr(s->callTarget.get());
   for (const auto& t : s->extraTargets)
     h->extraTargets.push_back(lowerExpr(t.get()));
   h->byName = s->byName;
@@ -398,6 +402,7 @@ HStmtP lowerStmt(const Stmt* s, const Proc* owner) {
   h->chkOver = s->chkOver;
   h->chkFOver = s->chkFOver;
   h->strRange = s->strRange;
+  h->strz = s->strz;
   h->until = s->until;
   h->forever = s->forever;
   h->cond = lowerExpr(s->cond.get());

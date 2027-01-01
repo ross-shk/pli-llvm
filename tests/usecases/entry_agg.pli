@@ -1,0 +1,23 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_entry_agg: procedure options(main);
+  dcl cbs(2) entry(pointer) variable;
+  dcl 1 conn, 2 cb entry(pointer) variable;
+  dcl cb1 entry(pointer) variable limited initial(cb_a);
+  cbs(1) = cb_a;
+  cbs(2) = cb_b;
+  conn.cb = cb_b;
+  call cbs(1)(null());
+  call conn.cb(null());
+  call cb1(null());
+  cb1 = nullentry();
+  if cb1 = nullentry() & entryaddr(cbs(2)) ^= null() then
+   put skip list('PASS entry agg');
+ cb_a: procedure(p);
+  dcl p pointer;
+  put skip list('cb a');
+ end cb_a;
+ cb_b: procedure(p);
+  dcl p pointer;
+  put skip list('cb b');
+ end cb_b;
+ end ut_entry_agg;

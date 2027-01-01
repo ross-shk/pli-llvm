@@ -1,0 +1,18 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_nest_goto: procedure options(main);
+  dcl hit fixed bin(31) initial(0);
+  call inner_p;
+  if hit = 1 then
+   put skip list('PASS nest goto');
+  return;
+ inner_p: procedure;
+  on error go to fin_lbl;
+  signal error;
+  return;
+ fin_lbl:
+  hit = 1;
+  return;
+ end inner_p;
+ fin_lbl:
+  hit = 2;
+ end ut_nest_goto;

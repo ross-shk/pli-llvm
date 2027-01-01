@@ -1,0 +1,5 @@
+ bad_entry_param_scalar: procedure options(main);
+  dcl cb entry(pointer) external;
+  dcl x fixed bin(31) initial(1);
+  call cb(x);
+ end bad_entry_param_scalar;

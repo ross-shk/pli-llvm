@@ -1,0 +1,11 @@
+/* Regression test for compiler condition and entry semantics. */
+ ut_conv_pseudovar: procedure options(main);
+  dcl a fixed bin(31) initial(0);
+  dcl b fixed bin(31) initial(0);
+  on conversion onchar = '3';
+  a = fixed('12x4', 9);
+  on conversion onsource = '123';
+  b = fixed('abcd', 9);
+  if a = 1234 & b = 123 then
+   put skip list('PASS conv pseudovar');
+ end ut_conv_pseudovar;

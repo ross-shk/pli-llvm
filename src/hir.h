@@ -219,11 +219,13 @@ struct HStmt {
   bool chkOver = false;
   bool chkFOver = false;
   int strRange = 0; // (STRINGRANGE)/(NOSTRINGRANGE) prefix (ADR-297)
+  int strz = 0;     // (STRINGSIZE)/(STRZ) prefix: 0 inherit, 1 enable, -1 disable
   HStmtP thenS, elseS;
   std::vector<HStmtP> body;
 
   std::string name;      // DO control variable, CALL target, ENTRY name
   Symbol* sym = nullptr; // resolved control variable / callee
+  HExprP callTarget;     // CALL target expression when not a plain name
 
   // ENTRY statement (rule 56): an alternate entry point, with its own params
   // and optional RETURNS type.
@@ -312,8 +314,11 @@ struct HStmt {
   // ON statement (rule 91); REVERT/SIGNAL use condName/condKey only.
   std::string condName;
   int condKey = 0; // 0 = ERROR, negative Stmt::k*CondKey = fixed condition, else sema key
+  bool nonLocalGoto = false; // GO TO label owned by an enclosing procedure
+  long long gotoLabelId = 0;
   bool snap = false;
   bool isSystem = false;
+  bool resignal = false;
   HStmtP unit;
   // SIGNAL ... SET ONCODE(expr) (rule (93)): lowered code expression.
   HExprP oncodeExpr;

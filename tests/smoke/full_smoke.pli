@@ -627,15 +627,17 @@
        code = oncode();
      end;
      signal error;
-     call check('ON ERROR/SIGNAL/ONCODE',
-       hit = 1 & code = 1 & oncode() = 0);
+      call check('ON ERROR/SIGNAL/ONCODE',
+        hit = 1 & code = 1000 & oncode() = 0);
      revert error;
 
-     on conversion hit = hit + 1;
-     hit = 0;
-     value = fixed('not-a-number');
-     call check('ON CONVERSION', hit = 1 & value = 0);
-     revert conversion;
+      on error hit = hit + 1;
+      on conversion hit = hit + 1;
+      hit = 0;
+      value = fixed('not-a-number');
+      call check('ON CONVERSION', hit = 1 & value = 0);
+      revert conversion;
+      revert error;
 
      on zerodivide hit = hit + 1;
      hit = 0;
@@ -663,11 +665,13 @@
         itself is suspected fine, but it cannot be exercised from a
         large single-file smoke test until that codegen bug is fixed. */
 
-     hit = 0;
-     on subscriptrange hit = hit + 1;
-     signal subscriptrange;
-     call check('ON SUBSCRIPTRANGE signal', hit = 1);
-     revert subscriptrange;
+      hit = 0;
+      on error hit = hit + 1;
+      on subscriptrange hit = hit + 1;
+      signal subscriptrange;
+      call check('ON SUBSCRIPTRANGE signal', hit = 1);
+      revert subscriptrange;
+      revert error;
    end;
 
    /* ------------------------------------------------------------ */

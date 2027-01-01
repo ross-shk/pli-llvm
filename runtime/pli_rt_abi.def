@@ -201,6 +201,17 @@ PLI_FN(pli_on_reset_error, VOID, (I64)) /* block/procedure-exit restore */
 PLI_FN(pli_oncode, I32, (VOID))         /* ONCODE() */
 PLI_FN(pli_system, I32, (CPTR, I64))    /* SYSTEM(x) — command processor return code */
 PLI_FN(pli_set_oncode, VOID, (I32))
+/* ON context (CF-10b): per-handler-invocation frame + read builtins. */
+PLI_FN(pli_on_ctx_push, VOID, (I64, I64, CPTR, I64, CPTR, I64)) /* key, code, proc, proclen, cond, condlen */
+PLI_FN(pli_on_ctx_pop, VOID, (VOID))
+PLI_FN(pli_onproc, VOID, (PTR, I64))            /* ONPROC()/ONPROCEDURE()/ONLOC(): CHAR(64) */
+PLI_FN(pli_oncondcond, VOID, (PTR, I64))        /* ONCONDCOND(): CHAR(64), blank unless user condition */
+PLI_FN(pli_oncondid, I32, (VOID))              /* ONCONDID(): IBM condition code */
+PLI_FN(pli_onoffset, I32, (VOID))              /* ONOFFSET(): metadata-limited, 0 */
+PLI_FN(pli_online, I32, (VOID))                /* ONLINE(): metadata-limited, 0 */
+PLI_FN(pli_onsubscript, I32, (VOID))            /* ONSUBSCRIPT(): metadata-limited, 0 */
+PLI_FN(pli_onlbound, I32, (VOID))              /* ONLBOUND(): metadata-limited, 0 */
+PLI_FN(pli_onhbound, I32, (VOID))              /* ONHBOUND(): metadata-limited, 0 */
 /* Programmer-named conditions (rules (94),(99)): same stack, tagged entries.
  * Key 0 is ERROR; the ERROR functions above address key 0 only. */
 PLI_FN(pli_on_push_cond, VOID, (I64, I64, PTR, PTR)) /* ON CONDITION: key, id, handler fn, capture ctx */
@@ -208,6 +219,21 @@ PLI_FN(pli_on_pop_cond, VOID, (I64))       /* REVERT CONDITION: drop topmost key
 PLI_FN(pli_on_top_cond, I64, (I64))        /* SIGNAL dispatch: topmost key id */
 PLI_FN(pli_on_top_pair, I64, (I64, PTR))   /* T2b: combined id + ctx scan (emitCondTrap) */
 PLI_FN(pli_on_top_fn_pair, PTR, (I64, PTR)) /* T2b/T4: combined fn + ctx scan (emitSignal) */
+PLI_FN(pli_stringsize, VOID, (VOID))                  /* STRINGSIZE implicit message (returns) */
+PLI_FN(pli_zdiv_msg, VOID, (VOID))                    /* ZERODIVIDE diagnostic message (returns) */
+PLI_FN(pli_subrg_msg, VOID, (VOID))                   /* SUBSCRIPTRANGE diagnostic message (returns) */
+PLI_FN(pli_conv_msg, VOID, (VOID))                    /* CONVERSION diagnostic message (returns) */
+PLI_FN(pli_cond_msg, VOID, (CPTR, I64, I64))          /* unhandled CONDITION message + key */
+PLI_FN(pli_on_snap_top, VOID, (VOID))                 /* SNAP option on the top ON frame */
+PLI_FN(pli_on_snap, VOID, (I64))                      /* emit SNAP report if top matching frame has SNAP */
+PLI_FN(pli_resignal_run, I64, (I64, I64))             /* RESIGNAL: run next outer unit for key, return 1 if run */
+PLI_FN(pli_conv_begin, VOID, (PTR, PTR, I64))         /* begin CONVERSION retry over mutable buffer */
+PLI_FN(pli_onchar_get, I64, (VOID))                   /* ONCHAR() value in current CONVERSION handler */
+PLI_FN(pli_onchar_set, VOID, (I64))                   /* ONCHAR pseudovariable store */
+PLI_FN(pli_onsource_char_set, VOID, (PTR, I64))       /* ONSOURCE character pseudovariable store */
+PLI_FN(pli_conv_retry_get, I64, (VOID))               /* 1 if ONSOURCE/ONCHAR pseudovariable was set */
+PLI_FN(pli_conv_save, VOID, (PTR))                    /* save 5-slot CONVERSION retry state */
+PLI_FN(pli_conv_restore, VOID, (PTR))                 /* restore 5-slot CONVERSION retry state */
 
 PLI_FN(pli_alloc, PTR, (I64))                         /* ALLOCATE (87) */
 PLI_FN(pli_free, VOID, (PTR))                         /* FREE (90) */

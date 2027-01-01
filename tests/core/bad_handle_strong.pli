@@ -1,0 +1,6 @@
+ define structure 1 u_h1, 2 v fixed bin(31);
+ define structure 1 u_h2, 2 v fixed bin(31);
+ bad_handle_strong: procedure options(main);
+  dcl h1 handle(u_h1), h2 handle(u_h2);
+  h1 = h2;
+ end bad_handle_strong;
